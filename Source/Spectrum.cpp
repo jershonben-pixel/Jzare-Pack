@@ -7,8 +7,11 @@
 #include "Common.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <memory>
+#include <utility>
 #include <vector>
 
 class SpectrumEditor;
@@ -701,7 +704,7 @@ public:
         addAndMakeVisible(beginnerPanel);
 
         beginnerHint.setText(juce::String::fromUTF8(
-            "Elige una vista, ajusta a tu gusto o toca un bot\xc3\xb3n listo."),
+            "Elige una vista, ajusta a tu gusto o toca un bot" "\xc3\xb3" "n listo."),
             juce::dontSendNotification);
         beginnerHint.setFont(juce::Font(12.5f));
         beginnerHint.setColour(juce::Label::textColourId, juce::Colour(0xff777777));
@@ -710,7 +713,7 @@ public:
 
         const juce::String beginnerViewNames[4] = {
             "Espectrograma", "Espectro", "Forma de onda",
-            juce::String::fromUTF8("Est\xc3\xa9reo")
+            juce::String::fromUTF8("Est" "\xc3\xa9" "reo")
         };
         for (int i = 0; i < 4; ++i)
         {
@@ -762,7 +765,7 @@ public:
         // One-click presets: view + FFT + frequency range + floor etc.,
         // all through the real parameters so Advanced shows the same.
         beginnerPresetButtons[0].setButtonText(
-            juce::String::fromUTF8("Ver la m\xc3\xbasica"));
+            juce::String::fromUTF8("Ver la m" "\xc3\xba" "sica"));
         beginnerPresetButtons[0].onClick = [this]
         {
             setView(0); // Espectrograma

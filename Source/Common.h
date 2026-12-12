@@ -8,8 +8,11 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <functional>
+#include <initializer_list>
 #include <memory>
+#include <utility>
 #include <vector>
 
 // Shared Jzare Pack code: white minimalist UI, one accent colour used only
@@ -743,7 +746,7 @@ public:
         g.fillRoundedRectangle(thumb, corner);
     }
 
-    juce::Colour accent { 0xff00a8b8 };
+    juce::Colour accent = juce::Colour(0xff00a8b8);
 
 private:
     bool realistic = false;
@@ -906,7 +909,7 @@ public:
     PowerButton() = default;
     bool on = true;
     bool realistic = false;
-    juce::Colour accent { 0xff00a8b8 };
+    juce::Colour accent = juce::Colour(0xff00a8b8);
     std::function<void()> onClick;
     void paint(juce::Graphics& g) override
     {
@@ -952,7 +955,7 @@ class BeginnerPanel : public juce::Component
 {
 public:
     BeginnerPanel() = default;
-    juce::Colour accent { 0xff00a8b8 };
+    juce::Colour accent = juce::Colour(0xff00a8b8);
     bool realistic = false;
     void setTitle(const juce::String& text) { title = text; repaint(); }
     void paint(juce::Graphics& g) override
@@ -1372,7 +1375,8 @@ private:
     void updateTrackLabel()
     {
         const auto name = proc.getTrackName();
-        const auto text = "Track: " + (name.isEmpty() ? juce::String::fromUTF8("\xe2\x80\x94") : name);
+        const auto text = juce::String("Track: ")
+            + (name.isEmpty() ? juce::String::fromUTF8("\xe2\x80\x94") : name);
         if (text != lastTrackText)
         {
             lastTrackText = text;

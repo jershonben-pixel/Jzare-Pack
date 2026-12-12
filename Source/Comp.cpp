@@ -10,8 +10,12 @@
 #include "Common.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <functional>
+#include <memory>
+#include <utility>
 #include <vector>
 
 class CompEditor;
@@ -211,8 +215,8 @@ public:
             delayWritePos = (delayWritePos + 1) % maxDelaySamples;
 
             // Detector per channel, through the sidechain high-pass.
-            const float detL = channels[0].scFilter.process(inL);
-            const float detR = channels[1].scFilter.process(inR);
+            const float detL = static_cast<float>(channels[0].scFilter.process(inL));
+            const float detR = static_cast<float>(channels[1].scFilter.process(inR));
 
             const float grL = channelGainReduction(channels[0], detL, modern,
                                                    thresholdDb, slope, kneeDb,
@@ -436,9 +440,15 @@ private:
         layout.add(jzare::choiceParameter("mode", "Mode",
                                           { "Compress", "Limit" }, 0));
         // Engine selector: classic optical behaviour or the modern set.
+        // Built with add() rather than a braced list: StringArray has no
+        // initializer_list<String> constructor, so a mixed
+        // { String, const char* } list relies on its variadic template
+        // constructor deduction, which MSVC may reject.
+        juce::StringArray engineChoices;
+        engineChoices.add(juce::String::fromUTF8("\xc3\x93ptico"));
+        engineChoices.add("Moderno");
         layout.add(jzare::choiceParameter("engine", "Engine",
-                                          { juce::String::fromUTF8("\xc3\x93ptico"),
-                                            "Moderno" }, 0));
+                                          engineChoices, 0));
         // Modern controls.
         layout.add(jzare::floatParameter("threshold", "Threshold",
                                          -60.0f, 0.0f, -18.0f));
@@ -1286,7 +1296,7 @@ public:
                    juce::Justification::centredLeft);
         g.setFont(juce::Font(10.5f, juce::Font::bold));
         float legendX = bounds.getRight() - 330.0f;
-        auto legend = [&g, &legendX, this](juce::Colour colour,
+        auto legend = [&g, &legendX, &bounds](juce::Colour colour,
                                            const juce::String& text)
         {
             g.setColour(colour);

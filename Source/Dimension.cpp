@@ -12,6 +12,9 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <memory>
+#include <utility>
+#include <vector>
 
 class DimensionEditor;
 
@@ -460,7 +463,7 @@ private:
     double meterDecay = 0.0;
     double sumLR = 0.0, sumLL = 0.0, sumRR = 0.0, sumMid = 0.0, sumSide = 0.0;
     float blockPeakL = 0.0f, blockPeakR = 0.0f;
-    std::array<std::atomic<float>, 2048> gonioRing;
+    std::array<std::atomic<float>, 2048> gonioRing {};
     std::atomic<int> gonioWritePos { 0 };
     int gonioPosition = 0;
     int gonioCounter = 0;
@@ -854,9 +857,9 @@ public:
             beginnerPanel.addAndMakeVisible(label);
         };
         makeHint(beginnerWidthHint,
-                 "0 = mono \xc2\xb7 100 = normal\n200 = muy amplio");
+                 "0 = mono " "\xc2\xb7" " 100 = normal\n200 = muy amplio");
         makeHint(beginnerDepthHint,
-                 "M\xc3\xa1s alto = sonido m\xc3\xa1s\nlejos y con m\xc3\xa1s aire");
+                 "M" "\xc3\xa1" "s alto = sonido m" "\xc3\xa1" "s\nlejos y con m" "\xc3\xa1" "s aire");
         makeHint(beginnerBassHint,
                  "Graves en el centro,\nfirmes y sin tambalear");
 

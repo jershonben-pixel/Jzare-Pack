@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <initializer_list>
+#include <string>
 
 namespace
 {
@@ -2692,7 +2695,7 @@ private:
         g.fillPath(rug);
 
         g.saveState();
-        g.reduceClipRegion(rug, juce::AffineTransform());
+        (void) g.reduceClipRegion(rug, juce::AffineTransform());
         if (rugType == 4) // Persa: border bands + diamond medallions
         {
             g.setColour(trim);
@@ -2958,11 +2961,12 @@ private:
                                        win.getY() + win.getWidth() * 0.5f,
                                        win.getWidth() * 0.5f, win.getWidth() * 0.5f,
                                        0.0f, -juce::MathConstants<float>::halfPi,
-                                       juce::MathConstants<float>::halfPi);
+                                       juce::MathConstants<float>::halfPi,
+                                       false);
                     arch.lineTo(win.getRight(), win.getBottom());
                     arch.closeSubPath();
                     g.saveState();
-                    g.reduceClipRegion(arch, juce::AffineTransform());
+                    (void) g.reduceClipRegion(arch, juce::AffineTransform());
                     for (int r = 0; r < 6; ++r)
                         for (int c = 0; c < 3; ++c)
                         {
@@ -3131,7 +3135,9 @@ private:
         const juce::String text = juce::String(info.name) + "  "
                                   + midiNoteName(info.midiNote);
         g.setFont(juce::Font(11.5f, juce::Font::bold));
-        const float tw = (float) g.getCurrentFont().getStringWidth(text) + 14.0f;
+        const float tw = juce::GlyphArrangement::getStringWidth(
+                             g.getCurrentFont(), text)
+                         + 14.0f;
         auto pill = juce::Rectangle<float>(b.getCentreX() - tw * 0.5f,
                                            b.getBottom() + 4.0f, tw, 17.0f);
         g.setColour(juce::Colours::black.withAlpha(0.45f));
@@ -3182,7 +3188,9 @@ private:
         const juce::String text = "Kit: " + kitName + "   |   "
                                   + roomTypeName(roomType);
         g.setFont(juce::Font(14.0f, juce::Font::bold));
-        const float tw = (float) g.getCurrentFont().getStringWidth(text) + 22.0f;
+        const float tw = juce::GlyphArrangement::getStringWidth(
+                             g.getCurrentFont(), text)
+                         + 22.0f;
         auto pill = juce::Rectangle<float>(area.getX() + 12.0f, area.getY() + 8.0f,
                                            tw, 26.0f);
         g.setColour(juce::Colours::black.withAlpha(0.45f));

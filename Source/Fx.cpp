@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <vector>
 
 class FxEditor;
@@ -697,57 +698,57 @@ struct FxPreset
 
 //--- Drums -------------------------------------------------------------------
 constexpr std::array<FxPreset, 6> drumsPresets { {
-    { "Drums",      true, 35, true, 15, true, -5,  true, 55, 65, true, 20, false, 0, 0.6f,  true, 5, 375, 25,  true, 15, 40, true, 5,   -2 },
-    { "Punch",      true, 45, true, 20, true, -12, true, 70, 80, true, 30, false, 0, 0.6f,  false, 0, 375, 25, true, 10, 35, true, 8,   -3 },
-    { "Room",       true, 20, true, 5,  true, 0,   true, 45, 55, true, 12, false, 0, 0.6f,  true, 8, 180, 15,  true, 55, 60, true, 25,  -2 },
-    { "808 Glue",   true, 10, true, -15, true, 5,  true, 65, 15, true, 35, false, 0, 0.6f,  false, 0, 375, 25, true, 5, 30,  true, -60, -2 },
-    { "Lo-Fi Kit",  true, 30, true, -50, true, -5, true, 55, 35, true, 45, true, 25, 0.4f,  true, 12, 280, 30, true, 25, 45, true, -20, -4 },
-    { "Crisp Hats", true, 55, true, 45, true, -8,  true, 35, 45, true, 8,  true, 12, 0.8f,  true, 10, 220, 20, true, 18, 40, true, 35,  -1 },
+    { "Drums",      true, 35.0f, true, 15.0f, true, -5.0f,  true, 55.0f, 65.0f, true, 20.0f, false, 0.0f, 0.6f,  true, 5.0f, 375.0f, 25.0f,  true, 15.0f, 40.0f, true, 5.0f,   -2.0f },
+    { "Punch",      true, 45.0f, true, 20.0f, true, -12.0f, true, 70.0f, 80.0f, true, 30.0f, false, 0.0f, 0.6f,  false, 0.0f, 375.0f, 25.0f, true, 10.0f, 35.0f, true, 8.0f,   -3.0f },
+    { "Room",       true, 20.0f, true, 5.0f,  true, 0.0f,   true, 45.0f, 55.0f, true, 12.0f, false, 0.0f, 0.6f,  true, 8.0f, 180.0f, 15.0f,  true, 55.0f, 60.0f, true, 25.0f,  -2.0f },
+    { "808 Glue",   true, 10.0f, true, -15.0f, true, 5.0f,  true, 65.0f, 15.0f, true, 35.0f, false, 0.0f, 0.6f,  false, 0.0f, 375.0f, 25.0f, true, 5.0f, 30.0f,  true, -60.0f, -2.0f },
+    { "Lo-Fi Kit",  true, 30.0f, true, -50.0f, true, -5.0f, true, 55.0f, 35.0f, true, 45.0f, true, 25.0f, 0.4f,  true, 12.0f, 280.0f, 30.0f, true, 25.0f, 45.0f, true, -20.0f, -4.0f },
+    { "Crisp Hats", true, 55.0f, true, 45.0f, true, -8.0f,  true, 35.0f, 45.0f, true, 8.0f,  true, 12.0f, 0.8f,  true, 10.0f, 220.0f, 20.0f, true, 18.0f, 40.0f, true, 35.0f,  -1.0f },
 } };
 
 //--- Bajos (bass) -------------------------------------------------------------
 constexpr std::array<FxPreset, 6> bassPresets { {
-    { "Bass",  true, 15, true, -20, true, 8,   true, 50, 40, true, 15, false, 0, 0.6f,  false, 0, 375, 25, true, 5, 30,  true, -70,  0 },
-    { "Deep",  true, 5,  true, -30, true, 6,   true, 55, 30, true, 10, false, 0, 0.6f,  false, 0, 375, 25, true, 3, 25,  true, -80,  0 },
-    { "Growl", true, 10, true, 0,   true, 25,  true, 50, 45, true, 55, false, 0, 0.6f,  false, 0, 375, 25, true, 6, 30,  true, -50, -3 },
-    { "Round", true, 5,  true, -20, true, 12,  true, 45, 60, true, 18, true, 8, 0.3f,   false, 0, 375, 25, true, 10, 40, true, -40, -1 },
-    { "Sub",   false, 0, true, -40, true, -10, true, 60, 20, true, 5,  false, 0, 0.6f,  false, 0, 375, 25, false, 0, 30, true, -100, 0 },
-    { "Funk",  true, 35, true, 15,  true, 18,  true, 60, 70, true, 25, true, 15, 1.2f,  true, 8, 160, 15,  true, 8, 35,  true, -30, -2 },
+    { "Bass",  true, 15.0f, true, -20.0f, true, 8.0f,   true, 50.0f, 40.0f, true, 15.0f, false, 0.0f, 0.6f,  false, 0.0f, 375.0f, 25.0f, true, 5.0f, 30.0f,  true, -70.0f,  0.0f },
+    { "Deep",  true, 5.0f,  true, -30.0f, true, 6.0f,   true, 55.0f, 30.0f, true, 10.0f, false, 0.0f, 0.6f,  false, 0.0f, 375.0f, 25.0f, true, 3.0f, 25.0f,  true, -80.0f,  0.0f },
+    { "Growl", true, 10.0f, true, 0.0f,   true, 25.0f,  true, 50.0f, 45.0f, true, 55.0f, false, 0.0f, 0.6f,  false, 0.0f, 375.0f, 25.0f, true, 6.0f, 30.0f,  true, -50.0f, -3.0f },
+    { "Round", true, 5.0f,  true, -20.0f, true, 12.0f,  true, 45.0f, 60.0f, true, 18.0f, true, 8.0f, 0.3f,   false, 0.0f, 375.0f, 25.0f, true, 10.0f, 40.0f, true, -40.0f, -1.0f },
+    { "Sub",   false, 0.0f, true, -40.0f, true, -10.0f, true, 60.0f, 20.0f, true, 5.0f,  false, 0.0f, 0.6f,  false, 0.0f, 375.0f, 25.0f, false, 0.0f, 30.0f, true, -100.0f, 0.0f },
+    { "Funk",  true, 35.0f, true, 15.0f,  true, 18.0f,  true, 60.0f, 70.0f, true, 25.0f, true, 15.0f, 1.2f,  true, 8.0f, 160.0f, 15.0f,  true, 8.0f, 35.0f,  true, -30.0f, -2.0f },
 } };
 
 //--- Guitarras (guitars) -------------------------------------------------------
 constexpr std::array<FxPreset, 7> guitarPresets { {
-    { "Acoustic Guitar", true, 10, true, 15,  true, -5,  true, 35, 50, false, 0,  true, 10, 0.5f,  true, 10, 375, 25, true, 30, 55, true, 15, 0 },
-    { "Electric Guitar", true, 20, true, 10,  true, 10,  true, 30, 45, true, 35,  true, 20, 0.6f,  true, 25, 375, 30, true, 20, 45, true, 10, -2 },
-    { "Clean",           true, 15, true, 20,  true, -8,  true, 35, 50, true, 5,   true, 30, 0.5f,  true, 20, 320, 30, true, 35, 55, true, 30, -1 },
-    { "Crunch",          true, 25, true, 10,  true, 15,  true, 40, 40, true, 60,  false, 0, 0.6f,  true, 12, 280, 25, true, 18, 45, true, 5,  -4 },
-    { "Lead",            true, 20, true, 25,  true, 20,  true, 55, 35, true, 70,  true, 15, 0.7f,  true, 35, 420, 40, true, 30, 60, true, 20, -5 },
-    { "Ambient Guitar",  true, 5,  true, -5,  true, -10, true, 25, 60, true, 15,  true, 55, 0.35f, true, 60, 560, 55, true, 75, 85, true, 60, -5 },
-    { "Acoustic Shine",  true, 20, true, 35,  true, -12, true, 40, 55, true, 3,   true, 18, 0.45f, true, 15, 300, 22, true, 40, 60, true, 35, -1 },
+    { "Acoustic Guitar", true, 10.0f, true, 15.0f,  true, -5.0f,  true, 35.0f, 50.0f, false, 0.0f,  true, 10.0f, 0.5f,  true, 10.0f, 375.0f, 25.0f, true, 30.0f, 55.0f, true, 15.0f, 0.0f },
+    { "Electric Guitar", true, 20.0f, true, 10.0f,  true, 10.0f,  true, 30.0f, 45.0f, true, 35.0f,  true, 20.0f, 0.6f,  true, 25.0f, 375.0f, 30.0f, true, 20.0f, 45.0f, true, 10.0f, -2.0f },
+    { "Clean",           true, 15.0f, true, 20.0f,  true, -8.0f,  true, 35.0f, 50.0f, true, 5.0f,   true, 30.0f, 0.5f,  true, 20.0f, 320.0f, 30.0f, true, 35.0f, 55.0f, true, 30.0f, -1.0f },
+    { "Crunch",          true, 25.0f, true, 10.0f,  true, 15.0f,  true, 40.0f, 40.0f, true, 60.0f,  false, 0.0f, 0.6f,  true, 12.0f, 280.0f, 25.0f, true, 18.0f, 45.0f, true, 5.0f,  -4.0f },
+    { "Lead",            true, 20.0f, true, 25.0f,  true, 20.0f,  true, 55.0f, 35.0f, true, 70.0f,  true, 15.0f, 0.7f,  true, 35.0f, 420.0f, 40.0f, true, 30.0f, 60.0f, true, 20.0f, -5.0f },
+    { "Ambient Guitar",  true, 5.0f,  true, -5.0f,  true, -10.0f, true, 25.0f, 60.0f, true, 15.0f,  true, 55.0f, 0.35f, true, 60.0f, 560.0f, 55.0f, true, 75.0f, 85.0f, true, 60.0f, -5.0f },
+    { "Acoustic Shine",  true, 20.0f, true, 35.0f,  true, -12.0f, true, 40.0f, 55.0f, true, 3.0f,   true, 18.0f, 0.45f, true, 15.0f, 300.0f, 22.0f, true, 40.0f, 60.0f, true, 35.0f, -1.0f },
 } };
 
 //--- MIDI (synths and keys played from MIDI) -----------------------------------
 constexpr std::array<FxPreset, 6> midiPresets { {
-    { "Synth Pad",  false, 0, true, -10, true, -8,  true, 30, 70, true, 8,  true, 60, 0.25f, true, 30, 480, 40, true, 70, 85, true, 65,  -4 },
-    { "Pluck",      true, 25, true, 20,  true, 5,   true, 45, 40, true, 10, true, 20, 0.9f,  true, 40, 300, 45, true, 35, 55, true, 30,  -2 },
-    { "Keys",       true, 10, true, 15,  true, -5,  true, 35, 50, true, 6,  true, 25, 0.6f,  true, 18, 340, 28, true, 45, 65, true, 40,  -1 },
-    { "Arp Glow",   true, 20, true, 25,  true, 0,   true, 40, 45, true, 15, true, 35, 1.4f,  true, 55, 375, 55, true, 50, 70, true, 55,  -4 },
-    { "Wide Lead",  true, 15, true, 20,  true, 12,  true, 50, 35, true, 35, true, 40, 0.8f,  true, 30, 420, 38, true, 40, 60, true, 80,  -4 },
-    { "Mono Synth", true, 20, true, 0,   true, 18,  true, 55, 30, true, 45, false, 0, 0.6f,  true, 15, 260, 30, true, 20, 45, true, -80, -3 },
+    { "Synth Pad",  false, 0.0f, true, -10.0f, true, -8.0f,  true, 30.0f, 70.0f, true, 8.0f,  true, 60.0f, 0.25f, true, 30.0f, 480.0f, 40.0f, true, 70.0f, 85.0f, true, 65.0f,  -4.0f },
+    { "Pluck",      true, 25.0f, true, 20.0f,  true, 5.0f,   true, 45.0f, 40.0f, true, 10.0f, true, 20.0f, 0.9f,  true, 40.0f, 300.0f, 45.0f, true, 35.0f, 55.0f, true, 30.0f,  -2.0f },
+    { "Keys",       true, 10.0f, true, 15.0f,  true, -5.0f,  true, 35.0f, 50.0f, true, 6.0f,  true, 25.0f, 0.6f,  true, 18.0f, 340.0f, 28.0f, true, 45.0f, 65.0f, true, 40.0f,  -1.0f },
+    { "Arp Glow",   true, 20.0f, true, 25.0f,  true, 0.0f,   true, 40.0f, 45.0f, true, 15.0f, true, 35.0f, 1.4f,  true, 55.0f, 375.0f, 55.0f, true, 50.0f, 70.0f, true, 55.0f,  -4.0f },
+    { "Wide Lead",  true, 15.0f, true, 20.0f,  true, 12.0f,  true, 50.0f, 35.0f, true, 35.0f, true, 40.0f, 0.8f,  true, 30.0f, 420.0f, 38.0f, true, 40.0f, 60.0f, true, 80.0f,  -4.0f },
+    { "Mono Synth", true, 20.0f, true, 0.0f,   true, 18.0f,  true, 55.0f, 30.0f, true, 45.0f, false, 0.0f, 0.6f,  true, 15.0f, 260.0f, 30.0f, true, 20.0f, 45.0f, true, -80.0f, -3.0f },
 } };
 
 //--- General (vocals and everything else; original presets kept) ----------------
 constexpr std::array<FxPreset, 10> generalPresets { {
-    { "Vocals",  true, 30,  true, 20,  true, 8,   true, 45, 40, true, 8,  true, 8, 0.5f,   true, 20, 375, 30, true, 35, 60, true, 10, 0 },
-    { "Piano",   true, 5,   true, 10,  true, -6,  true, 20, 65, false, 0, true, 5, 0.4f,   true, 12, 340, 25, true, 40, 65, true, 25, 0 },
-    { "Lo-Fi",   true, 15,  true, -55, true, -5,  true, 30, 35, true, 30, true, 35, 0.35f, true, 15, 300, 35, true, 20, 45, true, -25, -3 },
-    { "Ambient", false, 0,  true, -10, true, -10, true, 15, 75, false, 0, true, 45, 0.3f,  true, 55, 620, 60, true, 80, 90, true, 70, -4 },
-    { "Rock",    true, 20,  true, 20,  true, 10,  true, 40, 45, true, 65, true, 10, 0.6f,  true, 20, 320, 30, true, 15, 45, true, 15, -4 },
-    { "Pop",     true, 25,  true, 25,  true, 5,   true, 50, 40, true, 10, true, 15, 0.7f,  true, 25, 375, 35, true, 30, 55, true, 35, -1 },
-    { "Jazz",    true, 10,  true, -15, true, 8,   true, 25, 60, true, 8,  true, 10, 0.45f, true, 10, 300, 22, true, 35, 60, true, 20, 0 },
-    { "Hip-Hop", true, 30,  true, -25, true, 6,   true, 60, 25, true, 25, false, 0, 0.6f,  true, 20, 375, 35, true, 20, 50, true, 20, -2 },
-    { "Ballad",  true, 15,  true, 5,   true, 0,   true, 35, 55, false, 0, true, 25, 0.5f,  true, 35, 460, 42, true, 55, 75, true, 45, -2 },
-    { "Live",    true, 20,  true, 10,  true, 0,   true, 30, 50, true, 5,  true, 12, 0.6f,  true, 30, 380, 38, true, 45, 70, true, 40, -1 },
+    { "Vocals",  true, 30.0f,  true, 20.0f,  true, 8.0f,   true, 45.0f, 40.0f, true, 8.0f,  true, 8.0f, 0.5f,   true, 20.0f, 375.0f, 30.0f, true, 35.0f, 60.0f, true, 10.0f, 0.0f },
+    { "Piano",   true, 5.0f,   true, 10.0f,  true, -6.0f,  true, 20.0f, 65.0f, false, 0.0f, true, 5.0f, 0.4f,   true, 12.0f, 340.0f, 25.0f, true, 40.0f, 65.0f, true, 25.0f, 0.0f },
+    { "Lo-Fi",   true, 15.0f,  true, -55.0f, true, -5.0f,  true, 30.0f, 35.0f, true, 30.0f, true, 35.0f, 0.35f, true, 15.0f, 300.0f, 35.0f, true, 20.0f, 45.0f, true, -25.0f, -3.0f },
+    { "Ambient", false, 0.0f,  true, -10.0f, true, -10.0f, true, 15.0f, 75.0f, false, 0.0f, true, 45.0f, 0.3f,  true, 55.0f, 620.0f, 60.0f, true, 80.0f, 90.0f, true, 70.0f, -4.0f },
+    { "Rock",    true, 20.0f,  true, 20.0f,  true, 10.0f,  true, 40.0f, 45.0f, true, 65.0f, true, 10.0f, 0.6f,  true, 20.0f, 320.0f, 30.0f, true, 15.0f, 45.0f, true, 15.0f, -4.0f },
+    { "Pop",     true, 25.0f,  true, 25.0f,  true, 5.0f,   true, 50.0f, 40.0f, true, 10.0f, true, 15.0f, 0.7f,  true, 25.0f, 375.0f, 35.0f, true, 30.0f, 55.0f, true, 35.0f, -1.0f },
+    { "Jazz",    true, 10.0f,  true, -15.0f, true, 8.0f,   true, 25.0f, 60.0f, true, 8.0f,  true, 10.0f, 0.45f, true, 10.0f, 300.0f, 22.0f, true, 35.0f, 60.0f, true, 20.0f, 0.0f },
+    { "Hip-Hop", true, 30.0f,  true, -25.0f, true, 6.0f,   true, 60.0f, 25.0f, true, 25.0f, false, 0.0f, 0.6f,  true, 20.0f, 375.0f, 35.0f, true, 20.0f, 50.0f, true, 20.0f, -2.0f },
+    { "Ballad",  true, 15.0f,  true, 5.0f,   true, 0.0f,   true, 35.0f, 55.0f, false, 0.0f, true, 25.0f, 0.5f,  true, 35.0f, 460.0f, 42.0f, true, 55.0f, 75.0f, true, 45.0f, -2.0f },
+    { "Live",    true, 20.0f,  true, 10.0f,  true, 0.0f,   true, 30.0f, 50.0f, true, 5.0f,  true, 12.0f, 0.6f,  true, 30.0f, 380.0f, 38.0f, true, 45.0f, 70.0f, true, 40.0f, -1.0f },
 } };
 
 struct FxCategory
@@ -758,7 +759,9 @@ struct FxCategory
     int count;
 };
 
-constexpr std::array<FxCategory, 5> fxCategories { {
+// Not constexpr: the entries hold pointers into the preset arrays
+// above, which some MSVC versions reject in a constexpr initializer.
+const std::array<FxCategory, 5> fxCategories { {
     { "Drums",     "Punch, room and glue for kits and loops.",
       drumsPresets.data(),   static_cast<int>(drumsPresets.size()) },
     { "Bajos",     "Deep, round and growling bass, kept centred and solid.",
@@ -921,7 +924,7 @@ public:
         beginnerHint.setText(
             juce::String::fromUTF8(
                 "Elige un sonido con un toque, o mueve los controles "
-                "grandes. Todo queda guardado tambi\xc3\xa9n en Avanzado."),
+                "grandes. Todo queda guardado tambi\xc3\xa9" "n en Avanzado."),
             juce::dontSendNotification);
         beginnerHint.setFont(juce::Font(14.0f));
         beginnerHint.setColour(juce::Label::textColourId,
@@ -983,12 +986,12 @@ public:
         };
         static constexpr std::array<const char*, 8> beginnerCaptionText {
             "pega y une el sonido",
-            "calor y distorsi\xc3\xb3n",
+            "calor y distorsi\xc3\xb3" "n",
             "oscuro o brillante",
             "movimiento suave",
             "repeticiones",
             "sala y ambiente",
-            "mono o est\xc3\xa9reo",
+            "mono o est\xc3\xa9" "reo",
             "nivel final"
         };
         for (size_t i = 0; i < beginnerKnobs.size(); ++i)
@@ -1093,8 +1096,8 @@ public:
     {
         // Stored for presetPanelBounds()/manualPanelBounds(), which
         // paintContent() also needs (it receives no size).
-        contentWidth = width;
-        contentHeight = height;
+        storedContentWidth = width;
+        storedContentHeight = height;
 
         const auto preset = presetPanelBounds();
         presetSectionLabel.setBounds(preset.getX() + 20, preset.getY() + 12, 240, 20);
@@ -1210,12 +1213,12 @@ public:
 private:
     juce::Rectangle<int> presetPanelBounds() const
     {
-        return { 24, 94, contentWidth - 48, 196 };
+        return { 24, 94, storedContentWidth - 48, 196 };
     }
 
     juce::Rectangle<int> manualPanelBounds() const
     {
-        return { 24, 302, contentWidth - 48, 414 };
+        return { 24, 302, storedContentWidth - 48, 414 };
     }
 
     void selectCategory(int index)
@@ -1308,8 +1311,9 @@ private:
     std::array<jzare::Knob, 8> beginnerKnobs;
     std::array<juce::Label, 8> beginnerCaptions;
 
-    int contentWidth = 1180;
-    int contentHeight = 780;
+    // Named so they do not hide EditorBase::contentWidth()/contentHeight().
+    int storedContentWidth = 1180;
+    int storedContentHeight = 780;
     int selectedCategory = 0;
     int appliedCategory = -1;
     int appliedPreset = -1;

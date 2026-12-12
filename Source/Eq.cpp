@@ -1,6 +1,11 @@
 #include "Common.h"
 
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <functional>
 #include <limits>
+#include <string>
 #include <utility>
 
 // Jzare EQ: 8-band parametric equalizer with a draggable frequency
@@ -11,10 +16,30 @@ namespace
 {
 constexpr int numBands = 8;
 
-juce::String bandId(int band, const char* suffix)
-{
-    return "band" + juce::String(band) + suffix;
-}
+// Parameter IDs as string literals with static storage duration. Passing
+// a dynamically built ID through a temporary std::string's c_str() would
+// hand the helpers in Common.h (which take const char*) a pointer into a
+// temporary, and would also allocate inside processBlock()/paint().
+constexpr std::array<const char*, numBands> bandFreqIds {
+    "band0freq", "band1freq", "band2freq", "band3freq",
+    "band4freq", "band5freq", "band6freq", "band7freq"
+};
+constexpr std::array<const char*, numBands> bandGainIds {
+    "band0gain", "band1gain", "band2gain", "band3gain",
+    "band4gain", "band5gain", "band6gain", "band7gain"
+};
+constexpr std::array<const char*, numBands> bandQIds {
+    "band0q", "band1q", "band2q", "band3q",
+    "band4q", "band5q", "band6q", "band7q"
+};
+constexpr std::array<const char*, numBands> bandTypeIds {
+    "band0type", "band1type", "band2type", "band3type",
+    "band4type", "band5type", "band6type", "band7type"
+};
+constexpr std::array<const char*, numBands> bandOnIds {
+    "band0on", "band1on", "band2on", "band3on",
+    "band4on", "band5on", "band6on", "band7on"
+};
 
 juce::StringArray bandTypeNames()
 {
@@ -55,15 +80,15 @@ public:
         std::array<bool, numBands> enabled {};
         for (int band = 0; band < numBands; ++band)
         {
-            enabled[(size_t) band] = paramValue(bandId(band, "on").toStdString().c_str()) > 0.5f;
+            enabled[(size_t) band] = paramValue(bandOnIds[(size_t) band]) > 0.5f;
             if (!enabled[(size_t) band])
                 continue;
 
             const int type = juce::jlimit(0, 5, static_cast<int>(
-                paramValue(bandId(band, "type").toStdString().c_str())));
-            const double freq = paramValue(bandId(band, "freq").toStdString().c_str());
-            const double gain = paramValue(bandId(band, "gain").toStdString().c_str());
-            const double q = paramValue(bandId(band, "q").toStdString().c_str());
+                paramValue(bandTypeIds[(size_t) band])));
+            const double freq = paramValue(bandFreqIds[(size_t) band]);
+            const double gain = paramValue(bandGainIds[(size_t) band]);
+            const double q = paramValue(bandQIds[(size_t) band]);
             const auto coeffs = jzare::makeBiquad(type, freq, gain, q, sr);
             for (auto& channel : biquads[(size_t) band])
                 channel.c = coeffs;
@@ -99,20 +124,28 @@ private:
         {
             const auto prefix = "Band " + juce::String(band + 1) + " ";
             const int defaultType = band == 0 ? 1 : (band == numBands - 1 ? 2 : 0);
-            layout.add(jzare::floatParameter(bandId(band, "freq").toStdString().c_str(),
-                                             (prefix + "Freq").toStdString().c_str(),
+            // Named locals (not temporaries) so the const char* name
+            // arguments stay valid for the whole call.
+            const std::string freqName = (prefix + "Freq").toStdString();
+            const std::string gainName = (prefix + "Gain").toStdString();
+            const std::string qName = (prefix + "Q").toStdString();
+            const std::string typeName = (prefix + "Type").toStdString();
+            const std::string onName = (prefix + "On").toStdString();
+            const auto bandIndex = static_cast<size_t>(band);
+            layout.add(jzare::floatParameter(bandFreqIds[bandIndex],
+                                             freqName.c_str(),
                                              20.0f, 20000.0f, defaultFreqs[band], 1000.0f));
-            layout.add(jzare::floatParameter(bandId(band, "gain").toStdString().c_str(),
-                                             (prefix + "Gain").toStdString().c_str(),
+            layout.add(jzare::floatParameter(bandGainIds[bandIndex],
+                                             gainName.c_str(),
                                              -24.0f, 24.0f, 0.0f));
-            layout.add(jzare::floatParameter(bandId(band, "q").toStdString().c_str(),
-                                             (prefix + "Q").toStdString().c_str(),
+            layout.add(jzare::floatParameter(bandQIds[bandIndex],
+                                             qName.c_str(),
                                              0.1f, 18.0f, 1.0f, 1.0f));
-            layout.add(jzare::choiceParameter(bandId(band, "type").toStdString().c_str(),
-                                               (prefix + "Type").toStdString().c_str(),
+            layout.add(jzare::choiceParameter(bandTypeIds[bandIndex],
+                                               typeName.c_str(),
                                                bandTypeNames(), defaultType));
-            layout.add(jzare::boolParameter(bandId(band, "on").toStdString().c_str(),
-                                            (prefix + "On").toStdString().c_str(), true));
+            layout.add(jzare::boolParameter(bandOnIds[bandIndex],
+                                            onName.c_str(), true));
         }
         layout.add(jzare::floatParameter("output", "Output", -24.0f, 24.0f, 0.0f));
         layout.add(jzare::accentParameter());
@@ -219,16 +252,16 @@ public:
         std::array<bool, numBands> enabled {};
         for (int band = 0; band < numBands; ++band)
         {
-            enabled[(size_t) band] = proc.paramValue(bandId(band, "on").toStdString().c_str()) > 0.5f;
+            enabled[(size_t) band] = proc.paramValue(bandOnIds[(size_t) band]) > 0.5f;
             if (!enabled[(size_t) band])
                 continue;
             const int type = juce::jlimit(0, 5, static_cast<int>(
-                proc.paramValue(bandId(band, "type").toStdString().c_str())));
+                proc.paramValue(bandTypeIds[(size_t) band])));
             coeffs[(size_t) band] = jzare::makeBiquad(
                 type,
-                proc.paramValue(bandId(band, "freq").toStdString().c_str()),
-                proc.paramValue(bandId(band, "gain").toStdString().c_str()),
-                proc.paramValue(bandId(band, "q").toStdString().c_str()),
+                proc.paramValue(bandFreqIds[(size_t) band]),
+                proc.paramValue(bandGainIds[(size_t) band]),
+                proc.paramValue(bandQIds[(size_t) band]),
                 sr);
         }
 
@@ -357,8 +390,8 @@ private:
 
     juce::Point<float> bandPoint(int band) const
     {
-        return { freqToX(proc.paramValue(bandId(band, "freq").toStdString().c_str())),
-                 gainToY(proc.paramValue(bandId(band, "gain").toStdString().c_str())) };
+        return { freqToX(proc.paramValue(bandFreqIds[(size_t) band])),
+                 gainToY(proc.paramValue(bandGainIds[(size_t) band])) };
     }
 
     void setParameterValue(const juce::String& id, float value)
@@ -369,22 +402,24 @@ private:
 
     void beginGesture(int band)
     {
-        for (const char* suffix : { "freq", "gain" })
-            if (auto* param = proc.parameters.getParameter(bandId(band, suffix)))
+        for (const char* id : { bandFreqIds[(size_t) band],
+                                bandGainIds[(size_t) band] })
+            if (auto* param = proc.parameters.getParameter(id))
                 param->beginChangeGesture();
     }
 
     void endGesture(int band)
     {
-        for (const char* suffix : { "freq", "gain" })
-            if (auto* param = proc.parameters.getParameter(bandId(band, suffix)))
+        for (const char* id : { bandFreqIds[(size_t) band],
+                                bandGainIds[(size_t) band] })
+            if (auto* param = proc.parameters.getParameter(id))
                 param->endChangeGesture();
     }
 
     void applyDrag(juce::Point<float> position)
     {
-        setParameterValue(bandId(draggingBand, "freq"), xToFreq(position.x));
-        setParameterValue(bandId(draggingBand, "gain"), yToGain(position.y));
+        setParameterValue(bandFreqIds[(size_t) draggingBand], xToFreq(position.x));
+        setParameterValue(bandGainIds[(size_t) draggingBand], yToGain(position.y));
         repaint();
     }
 
@@ -420,11 +455,11 @@ public:
         }
 
         auto& apvts = eqProc.parameters;
-        freqKnob.init(*this, apvts, bandId(0, "freq").toStdString().c_str(), "Freq", 0);
-        gainKnob.init(*this, apvts, bandId(0, "gain").toStdString().c_str(), "Gain", 1);
-        qKnob.init(*this, apvts, bandId(0, "q").toStdString().c_str(), "Q", 2);
-        typeCombo.init(*this, apvts, bandId(0, "type").toStdString().c_str(), "Type", bandTypeNames());
-        bandOnToggle.init(*this, apvts, bandId(0, "on").toStdString().c_str(), "Band On");
+        freqKnob.init(*this, apvts, bandFreqIds[0], "Freq", 0);
+        gainKnob.init(*this, apvts, bandGainIds[0], "Gain", 1);
+        qKnob.init(*this, apvts, bandQIds[0], "Q", 2);
+        typeCombo.init(*this, apvts, bandTypeIds[0], "Type", bandTypeNames());
+        bandOnToggle.init(*this, apvts, bandOnIds[0], "Band On");
         outputKnob.init(*this, apvts, "output", "Output", 1);
 
         // Beginner mode: a few big plain-Spanish controls mapped to real
@@ -697,11 +732,11 @@ private:
                                                    juce::dontSendNotification);
 
         auto& apvts = eqProc.parameters;
-        freqKnob.attach(apvts, bandId(selectedBand, "freq").toStdString().c_str());
-        gainKnob.attach(apvts, bandId(selectedBand, "gain").toStdString().c_str());
-        qKnob.attach(apvts, bandId(selectedBand, "q").toStdString().c_str());
-        typeCombo.attach(apvts, bandId(selectedBand, "type").toStdString().c_str());
-        bandOnToggle.attach(apvts, bandId(selectedBand, "on").toStdString().c_str());
+        freqKnob.attach(apvts, bandFreqIds[(size_t) selectedBand]);
+        gainKnob.attach(apvts, bandGainIds[(size_t) selectedBand]);
+        qKnob.attach(apvts, bandQIds[(size_t) selectedBand]);
+        typeCombo.attach(apvts, bandTypeIds[(size_t) selectedBand]);
+        bandOnToggle.attach(apvts, bandOnIds[(size_t) selectedBand]);
 
         display.repaint();
     }

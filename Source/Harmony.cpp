@@ -1,7 +1,11 @@
 #include "Common.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cmath>
+#include <utility>
+#include <vector>
 
 // Jzare Harmony: 4-voice harmonizer. Each voice is a dual-read-head
 // delay-line pitch shifter (Hann-crossfaded grains, cubic interpolation)
