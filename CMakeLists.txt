@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(JzarePack VERSION 1.2.0 LANGUAGES C CXX)
+project(JzarePack VERSION 1.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,7 +27,7 @@ function(jzare_add_pack_plugin target product_name plugin_code source_file is_sy
         PLUGIN_CODE ${plugin_code}
         FORMATS VST3
         PRODUCT_NAME "${product_name}"
-        VERSION 1.2.0
+        VERSION 1.3.0
         IS_SYNTH ${is_synth}
         NEEDS_MIDI_INPUT ${needs_midi}
         NEEDS_MIDI_OUTPUT FALSE
@@ -55,3 +55,4 @@ jzare_add_pack_plugin(JzareEQ    "Jzare EQ"    JzEq Source/Eq.cpp    FALSE FALSE
 jzare_add_pack_plugin(JzareComp  "Jzare Comp"  JzCp Source/Comp.cpp  FALSE FALSE)
 jzare_add_pack_plugin(JzareFX    "Jzare FX"    JzFx Source/Fx.cpp    FALSE FALSE)
 jzare_add_pack_plugin(JzareDrums "Jzare Drums" JzDr Source/Drums.cpp TRUE  TRUE)
+jzare_add_pack_plugin(JzareSpectrum "Jzare Spectrum" JzSp Source/Spectrum.cpp FALSE FALSE)

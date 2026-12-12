@@ -1,6 +1,6 @@
 # Jzare Pack
 
-A pack of four Windows VST3 plug-ins for Ableton Live and other VST3 hosts,
+A pack of five Windows VST3 plug-ins for Ableton Live and other VST3 hosts,
 with the Jzare identity: white, minimalist, elegant interfaces with one
 accent colour used only in thin lines. The accent colour can be changed in
 every plug-in (Colour section at the bottom) and the lines, arcs, outlines
@@ -39,6 +39,38 @@ notes (36, 38, 42, 46, 45, 47, 50, 49, 51, also one octave up/down) and on
 clickable pads. Per-drum volume, tune and pan, master volume, velocity
 sensitive. Eight kit types (see 1.2 below), a 16-step sequencer with
 patterns A-H, and Pads / Secuenciador / Studio views.
+
+### Jzare Spectrum
+Spectrogram and audio analyzer that passes audio through unchanged:
+scrolling spectrogram, spectrum curve with peak hold, waveform and stereo
+goniometer views, peak/RMS meters, LUFS-style loudness and correlation.
+See 1.3 below.
+
+## New in Jzare Pack 1.3
+
+A fifth plug-in joins the pack: **Jzare Spectrum**, a complete
+spectrogram/analyzer with the pack interface — white minimalist, thin
+accent lines, logo, Power button, Track pill and colour selector. It
+passes audio through unchanged (Power off bypasses the analysis) and
+offers:
+
+- **Espectrograma**: scrolling frequency-vs-time waterfall (log scale),
+  with FFT size (512-8192), window (Hann/Hamming/Blackman), frequency
+  range, floor/dynamic range, scroll speed, smoothing and Freeze.
+- **Espectro**: real-time spectrum curve with peak-hold curve,
+  smoothing/averaging, tilt (0, +3, +4.5 dB/oct) and frequency/dB grid.
+- **Forma de onda**: scrolling waveform of the input (L/R).
+- **Estereo**: goniometer/vectorscope, correlation meter (-1 to +1) and
+  balance meter.
+- Peak and RMS meters per channel with peak-hold values and a clip
+  indicator, momentary/short-term/integrated LUFS-style loudness
+  (K-weighting approximation), a true-peak-style readout, dominant
+  frequency readout and a cursor frequency/dB readout. The Reset button
+  clears loudness, peak holds and the clip indicator.
+
+Also in 1.3, every plug-in in the pack (EQ, Comp, FX, Drums and
+Spectrum) shows small footer text at the bottom, next to the Jzare name:
+usado para "principito" album de Jzare and Hennesey
 
 ## New in Jzare Pack 1.2
 
@@ -92,8 +124,8 @@ Jzare Drums grew up:
 ## Install (Windows)
 
 1. Download and unzip `Jzare-Pack-Windows-VST3.zip`.
-2. Copy all four `.vst3` folders (`Jzare EQ.vst3`, `Jzare Comp.vst3`,
-   `Jzare FX.vst3`, `Jzare Drums.vst3`) to
+2. Copy all five `.vst3` folders (`Jzare EQ.vst3`, `Jzare Comp.vst3`,
+   `Jzare FX.vst3`, `Jzare Drums.vst3`, `Jzare Spectrum.vst3`) to
    `C:\Program Files\Common Files\VST3\` — without the `(x86)`.
 3. In Ableton Live, go to Preferences > Plug-ins and click Rescan.
 4. Search for **Jzare** in the browser and drag a plug-in onto a track
@@ -101,7 +133,7 @@ Jzare Drums grew up:
 
 ## Build
 
-JUCE 8 / CMake. GitHub Actions builds all four plug-ins on Windows and
+JUCE 8 / CMake. GitHub Actions builds all five plug-ins on Windows and
 uploads one `Jzare-Pack-Windows-VST3` artifact; the Publish Release workflow
 zips it as `Jzare-Pack-Windows-VST3.zip` and attaches it to a release.
 
