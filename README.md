@@ -1,6 +1,6 @@
 # Jzare Pack
 
-A pack of five Windows VST3 plug-ins for Ableton Live and other VST3 hosts,
+A pack of seven Windows VST3 plug-ins for Ableton Live and other VST3 hosts,
 with the Jzare identity: white, minimalist, elegant interfaces with one
 accent colour used only in thin lines. The accent colour can be changed in
 every plug-in (Colour section at the bottom) and the lines, arcs, outlines
@@ -10,7 +10,11 @@ plug-in also has a round Power button in its header: turn one off (for
 example the compressor) while the others keep working. Inside Jzare FX each
 effect has its own on/off toggle, and inside Jzare EQ each band can be
 enabled or disabled. Power states are saved with the plug-in state and can
-be automated.
+be automated. Every plug-in also has a **Modo: Principiante / Avanzado**
+button in its header: Principiante shows a few big plain-language
+controls plus one-click presets, Avanzado shows the full interface.
+Switching modes never loses your settings, and the mode is saved with
+the project.
 
 ## The plug-ins
 
@@ -21,16 +25,19 @@ switch. The frequency-response curve is drawn with thin accent lines on
 white, with draggable band points. Output gain included.
 
 ### Jzare Comp
-Optical-style compressor with Gain (makeup), Peak Reduction, a
-Compress/Limit switch, a gain-reduction meter, and a slow,
-program-dependent attack/release character.
+Compressor with two engines: the classic optical mode (Gain, Peak
+Reduction, Compress/Limit) and a modern mode with Threshold, Ratio,
+Attack, Release, Knee, Makeup, parallel Mix, sidechain high-pass,
+stereo Link, Lookahead and Auto Makeup. Realistic white/turquoise
+hardware front panel with a big VU gain-reduction meter and input/output
+meters. See 1.4 below.
 
 ### Jzare FX
-Ready-made effects presets by instrument and style (Acoustic Guitar,
-Electric Guitar, Vocals, Piano, Bass, Drums, Lo-Fi, Ambient, Rock, Pop,
-Jazz, Hip-Hop, Ballad, Live), plus a manual section where each effect can be
-enabled and adjusted individually: Tone, Compression, Drive, Chorus, Delay
-and Reverb, each with its own amount control.
+Ready-made effects presets organized in sections with their own tab each:
+**Drums, Bajos (Bass), Guitarras (Guitars), MIDI and General** (35 presets
+in total), plus a manual section where each effect can be enabled and
+adjusted individually: Gate, Tone, Mid, Compression, Drive, Chorus,
+Delay, Reverb and Width, each with its own amount control. See 1.4 below.
 
 ### Jzare Drums
 Synthesized drum kit instrument (MIDI in, audio out): Kick, Snare, Closed
@@ -38,13 +45,83 @@ Hat, Open Hat, Low/Mid/High Toms, Crash and Ride, on the standard MIDI
 notes (36, 38, 42, 46, 45, 47, 50, 49, 51, also one octave up/down) and on
 clickable pads. Per-drum volume, tune and pan, master volume, velocity
 sensitive. Eight kit types (see 1.2 below), a 16-step sequencer with
-patterns A-H, and Pads / Secuenciador / Studio views.
+patterns A-H, and Pads / Secuenciador / Studio views. Multi-layer
+high-quality voices, a modifiable room (Cuarto/Sala) and 96-voice
+polyphony with smooth voice stealing. See 1.4 below.
 
 ### Jzare Spectrum
 Spectrogram and audio analyzer that passes audio through unchanged:
 scrolling spectrogram, spectrum curve with peak hold, waveform and stereo
 goniometer views, peak/RMS meters, LUFS-style loudness and correlation.
 See 1.3 below.
+
+### Jzare Dimension
+Stereo imager: Width (mono to extra-wide mid/side), Depth (early
+reflections for space and distance), Bass Mono crossover to keep the low
+end centred, Balance, Mono check, correlation/width meters and a
+goniometer. See 1.4 below.
+
+### Jzare Harmony
+Harmonizer with four harmony voices (interval, level, pan, on/off each),
+key/scale mode that keeps harmonies in tune with your song, formant
+control and a high-quality granular pitch shifter. See 1.4 below.
+
+## New in Jzare Pack 1.4
+
+Best possible audio quality throughout: smoothed parameters (no zipper
+noise), antialiased/oversampled saturation, no allocations in the audio
+thread and denormal protection.
+
+- **Principiante / Avanzado in every plug-in.** A clearly visible
+  **Modo** button in the header of all seven plug-ins. Principiante shows
+  a few big plain-language controls (Brillo, Fuerza, Espacio, Volumen…)
+  mapped to the real parameters, plus one-click predefined presets.
+  Avanzado shows the full interface. Switching never loses settings; the
+  mode is saved with the project.
+- **Jzare Drums sounds better and never cuts out.** Multi-layer voices
+  (body with pitch envelope + transient click + resonant filtered noise +
+  metallic partials), velocity-sensitive brightness/decay, slight
+  variation per hit, gentle saturation and a master glue bus with 2x
+  oversampled soft clipping. Polyphony raised to 96 voices with smooth
+  fade-out voice stealing: retriggering a drum overlaps naturally, only
+  the closed/open hat choke fades, and long 808/cymbal/room tails are
+  never truncated.
+- **Cuarto / Sala in Jzare Drums.** A modifiable room with its own
+  section: room type (Seco, Cuarto pequeño, Estudio, Sala grande,
+  Bodega/Garage, Iglesia/Catedral, Baño, Exterior), amount, size,
+  acoustic treatment amount (cantidad de acústica, from very live to
+  fully treated), rug amount (tapete: absorbs high frequencies for a
+  warmer, duller sound), decay/damping and early reflections. A quality
+  early-reflections + feedback-delay-network reverb whose size, decay,
+  damping, pre-delay and high-frequency absorption follow the room type,
+  treatment and rug. Works with all 8 kits, MIDI, pads, Studio and the
+  sequencer.
+- **Jzare FX sections.** Presets are now organized in their own sections:
+  **Drums** (Punch, Room, 808 Glue, Lo-Fi Kit, Crisp Hats…), **Bajos**
+  (Deep, Growl, Round, Sub, Funk…), **Guitarras** (Clean, Crunch, Lead,
+  Ambient Guitar, Acoustic Shine…), **MIDI** (Synth Pad, Pluck, Keys,
+  Arp Glow, Wide Lead…) and **General** (the previous Vocals, Piano,
+  Lo-Fi, Ambient, Rock, Pop, Jazz, Hip-Hop, Ballad and Live presets are
+  all kept). The manual chain grew: Gate, Tone, Mid, Compression with
+  attack character, antialiased Drive, Chorus, Delay with time/feedback,
+  Reverb with size, and stereo Width — each with on/off and amount.
+- **Jzare Comp expanded, realistic panel.** New Threshold, Ratio, Attack,
+  Release, Knee, Makeup Gain, parallel Mix, sidechain high-pass, stereo
+  Link, Lookahead and Auto Makeup, with the classic optical
+  Gain/Peak Reduction/Compress-Limit kept as the Óptico engine. The
+  interface now looks like a real hardware compressor front panel —
+  screws, big VU meter with needle, chunky knobs with tick marks, toggle
+  switches, input/output meters — in white and turquoise, following your
+  chosen accent colour.
+- **Jzare Dimension (new).** Stereo imager for width and depth: Width
+  0-200% mid/side, Depth early-reflections ambience, Bass Mono crossover
+  (20-400 Hz) keeping lows centred, Balance, Mono check, phase invert,
+  correlation and width meters and a goniometer.
+- **Jzare Harmony (new).** Harmonizer with four voices, each with musical
+  interval, level, pan and on/off; key/scale mode (with pitch detection)
+  that quantizes harmonies to your key and scale; formant control;
+  high-quality crossfaded granular pitch shifting with cubic
+  interpolation; dry/wet mix and harmony master level.
 
 ## New in Jzare Pack 1.3
 
@@ -124,8 +201,9 @@ Jzare Drums grew up:
 ## Install (Windows)
 
 1. Download and unzip `Jzare-Pack-Windows-VST3.zip`.
-2. Copy all five `.vst3` folders (`Jzare EQ.vst3`, `Jzare Comp.vst3`,
-   `Jzare FX.vst3`, `Jzare Drums.vst3`, `Jzare Spectrum.vst3`) to
+2. Copy all seven `.vst3` folders (`Jzare EQ.vst3`, `Jzare Comp.vst3`,
+   `Jzare FX.vst3`, `Jzare Drums.vst3`, `Jzare Spectrum.vst3`,
+   `Jzare Dimension.vst3`, `Jzare Harmony.vst3`) to
    `C:\Program Files\Common Files\VST3\` — without the `(x86)`.
 3. In Ableton Live, go to Preferences > Plug-ins and click Rescan.
 4. Search for **Jzare** in the browser and drag a plug-in onto a track
@@ -133,7 +211,7 @@ Jzare Drums grew up:
 
 ## Build
 
-JUCE 8 / CMake. GitHub Actions builds all five plug-ins on Windows and
+JUCE 8 / CMake. GitHub Actions builds all seven plug-ins on Windows and
 uploads one `Jzare-Pack-Windows-VST3` artifact; the Publish Release workflow
 zips it as `Jzare-Pack-Windows-VST3.zip` and attaches it to a release.
 
