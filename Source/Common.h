@@ -1026,8 +1026,6 @@ public:
         content.onPaint = [this](juce::Graphics& g) { paintContent(g); };
         content.setOpaque(false);
         viewport.setOpaque(false);
-        viewport.setColour(juce::Viewport::backgroundColourId,
-                           juce::Colours::transparentBlack);
         // Vertical bar always shown; horizontal only when content is wider.
         viewport.setScrollBarsShown(true, true, true, false);
         viewport.setScrollBarThickness(12);
