@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(JzarePack VERSION 1.4.0 LANGUAGES C CXX)
+project(JzarePack VERSION 1.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,7 +27,7 @@ function(jzare_add_pack_plugin target product_name plugin_code source_file is_sy
         PLUGIN_CODE ${plugin_code}
         FORMATS VST3
         PRODUCT_NAME "${product_name}"
-        VERSION 1.4.0
+        VERSION 1.5.0
         IS_SYNTH ${is_synth}
         NEEDS_MIDI_INPUT ${needs_midi}
         NEEDS_MIDI_OUTPUT FALSE

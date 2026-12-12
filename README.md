@@ -14,7 +14,11 @@ be automated. Every plug-in also has a **Modo: Principiante / Avanzado**
 button in its header: Principiante shows a few big plain-language
 controls plus one-click presets, Avanzado shows the full interface.
 Switching modes never loses your settings, and the mode is saved with
-the project.
+the project. Every plug-in also has an **Interfaz: Minimalista /
+Realista** button to switch between the white minimalist interface and a
+photorealistic real-hardware look, resizable windows with a scroll bar
+whenever the content does not fit, and the small footer credit
+*usado para "principito" album de Jzare and Hennesey*.
 
 ## The plug-ins
 
@@ -65,6 +69,44 @@ goniometer. See 1.4 below.
 Harmonizer with four harmony voices (interval, level, pan, on/off each),
 key/scale mode that keeps harmonies in tune with your song, formant
 control and a high-quality granular pitch shifter. See 1.4 below.
+
+## New in Jzare Pack 1.5
+
+- **Real-time waveform in Jzare Comp, in both modes.** A scrolling
+  waveform view visible in **Principiante** and **Avanzado** alike shows
+  what the compressor is doing live: the input waveform in light grey,
+  the compressed output overlaid in your accent colour, the threshold
+  line, and the gain-reduction area shaded between them, with a dB scale.
+- **Scroll bar and resizable windows in every plug-in.** Every editor can
+  now be resized, and whenever the content is taller (or wider) than the
+  window — for example on a laptop screen — a styled scroll bar appears
+  and the mouse wheel scrolls, so no option is ever cut off. The header,
+  colour selector and footer stay fixed and visible.
+- **Minimalista / Realista interface switch in every plug-in.** A clearly
+  visible **Interfaz** button in the header of all seven plug-ins
+  switches between the white minimalist interface and a photorealistic
+  real-hardware look: realistic panel with screws and texture, chunky
+  knobs with shadows and highlights, physical toggle switches and
+  VU/LED-style meters, in white and turquoise following your chosen
+  accent colour. The choice is saved with the project per plug-in and
+  switching never loses your settings.
+- **Jzare Drums room, realistic.** In the **Realista** interface the room
+  view is drawn realistically. Only the **Estudio** room looks like a
+  home studio room — desk by a window with curtains, laptop, headphones
+  and a MIDI keyboard with coloured pads in warm daylight — while Seco,
+  Cuarto pequeño, Sala grande, Bodega/Garage, Iglesia/Catedral, Baño and
+  Exterior each have their own realistic style. You can now select the
+  **rug** (material, thickness/grosor and length/largo, drawn on the
+  floor) and the **acoustic panels** (foam wedges, fabric panels,
+  wooden diffusers, wood slats, corner bass traps, mixed) with their
+  amount, and each choice simulates real life in the room engine:
+  thicker, larger rugs absorb more high frequencies for a warmer sound;
+  foam and fabric absorb mids/highs; diffusers scatter early reflections
+  without killing the decay; wood slats reflect and diffuse the highs;
+  bass traps absorb low frequencies and tighten the kick and toms.
+  Everything is saved with the project and works with all 8 kits, MIDI,
+  pads, Studio and the sequencer. In **Minimalista** the clean line-art
+  room controls remain.
 
 ## New in Jzare Pack 1.4
 
