@@ -589,6 +589,7 @@ private:
         layout.add(jzare::accentParameter());
         // Appended last so existing parameter order is unchanged.
         layout.add(jzare::beginnerModeParameter());
+        layout.add(jzare::uiStyleParameter());
         return layout;
     }
 
@@ -799,7 +800,7 @@ class FxEditor : public jzare::EditorBase
 public:
     explicit FxEditor(FxProcessor& processor)
         : jzare::EditorBase(processor, "JZARE FX",
-                            "Drums, bass, guitars, MIDI and more  |  Jzare Pack 1.4.0")
+                            "Drums, bass, guitars, MIDI and more  |  Jzare Pack 1.5.0")
     {
         jzare::styleSectionLabel(presetSectionLabel, "PRESET LIBRARY");
         addAndMakeVisible(presetSectionLabel);
@@ -1037,13 +1038,39 @@ public:
         selectCategory(0);
         initSize(1180, 780);
         applyUiMode();
+        applyUiStyle();
     }
 
-    void paint(juce::Graphics& g) override
+    void onUiStyleChanged(bool /*realistic*/) override
     {
-        jzare::EditorBase::paint(g);
+        beginnerPanel.repaint();
+        repaint();
+    }
+
+    void paintContent(juce::Graphics& g) override
+    {
         drawPanel(g, presetPanelBounds());
         drawPanel(g, manualPanelBounds());
+
+        if (isRealisticStyle())
+        {
+            // Inset hardware frames inside both panels: dark shadow line
+            // near the top/left edge, light bevel near the bottom/right.
+            // Minimalista keeps the flat drawPanel look only.
+            for (const auto panel : { presetPanelBounds(), manualPanelBounds() })
+            {
+                const auto inset = panel.toFloat().reduced(6.0f);
+                g.setColour(juce::Colours::black.withAlpha(0.10f));
+                g.drawRoundedRectangle(inset, 12.0f, 1.4f);
+                g.setColour(juce::Colours::white.withAlpha(0.85f));
+                g.drawLine(inset.getX() + 14.0f, inset.getBottom() - 0.8f,
+                           inset.getRight() - 14.0f, inset.getBottom() - 0.8f,
+                           1.2f);
+                g.drawLine(inset.getRight() - 0.8f, inset.getY() + 14.0f,
+                           inset.getRight() - 0.8f, inset.getBottom() - 14.0f,
+                           1.2f);
+            }
+        }
 
         // Thin dividers between the effect columns (accent only).
         const auto manual = manualPanelBounds();
@@ -1062,9 +1089,12 @@ public:
                    static_cast<float>(manual.getY() + 264), 1.0f);
     }
 
-    void resized() override
+    void layoutContent(int width, int height) override
     {
-        jzare::EditorBase::resized();
+        // Stored for presetPanelBounds()/manualPanelBounds(), which
+        // paintContent() also needs (it receives no size).
+        contentWidth = width;
+        contentHeight = height;
 
         const auto preset = presetPanelBounds();
         presetSectionLabel.setBounds(preset.getX() + 20, preset.getY() + 12, 240, 20);
@@ -1120,7 +1150,7 @@ public:
                             manual.getWidth() - 40, 20);
 
         // Beginner panel covers both advanced panels (content area only).
-        beginnerPanel.setBounds(24, 94, getWidth() - 48, 622);
+        beginnerPanel.setBounds(24, 94, width - 48, 622);
         const int innerWidth = beginnerPanel.getWidth() - 48;
 
         beginnerHint.setBounds(24, 44, innerWidth, 22);
@@ -1180,12 +1210,12 @@ public:
 private:
     juce::Rectangle<int> presetPanelBounds() const
     {
-        return { 24, 94, getWidth() - 48, 196 };
+        return { 24, 94, contentWidth - 48, 196 };
     }
 
     juce::Rectangle<int> manualPanelBounds() const
     {
-        return { 24, 302, getWidth() - 48, 414 };
+        return { 24, 302, contentWidth - 48, 414 };
     }
 
     void selectCategory(int index)
@@ -1278,6 +1308,8 @@ private:
     std::array<jzare::Knob, 8> beginnerKnobs;
     std::array<juce::Label, 8> beginnerCaptions;
 
+    int contentWidth = 1180;
+    int contentHeight = 780;
     int selectedCategory = 0;
     int appliedCategory = -1;
     int appliedPreset = -1;

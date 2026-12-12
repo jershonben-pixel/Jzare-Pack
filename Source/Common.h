@@ -88,6 +88,17 @@ inline std::unique_ptr<juce::AudioParameterChoice> beginnerModeParameter()
                            { "Principiante", "Avanzado" }, 1);
 }
 
+// Minimalista / Realista interface style, shared by every pack plug-in.
+// Minimalista is the white line style; Realista is a photorealistic
+// hardware look (chunky knobs, toggle switches, beveled panels, screws).
+// Saved in state; switching never changes the sound settings. Default
+// Minimalista so existing projects open as they were saved.
+inline std::unique_ptr<juce::AudioParameterChoice> uiStyleParameter()
+{
+    return choiceParameter("uiStyle", "Interfaz",
+                           { "Minimalista", "Realista" }, 0);
+}
+
 // Apply a beginner preset: sets real parameters (raw values) through the
 // host so every knob/toggle in Advanced mode updates too.
 inline void applyParameterValues(
@@ -255,6 +266,11 @@ public:
             return true;
         return paramValue("power") > 0.5f;
     }
+    bool isRealisticStyle() const
+    {
+        return parameters.getParameter("uiStyle") != nullptr
+            && paramValue("uiStyle") > 0.5f;
+    }
 
     juce::AudioProcessorValueTreeState parameters;
     double currentSampleRate = 44100.0;
@@ -291,6 +307,61 @@ inline juce::Image loadTintedLogo(juce::Colour accent)
     return out;
 }
 
+// One corner screw of a realistic hardware panel: gradient head + slot.
+inline void drawPanelScrew(juce::Graphics& g, juce::Point<float> centre,
+                           float slotAngle)
+{
+    auto b = juce::Rectangle<float>(centre.x - 5.0f, centre.y - 5.0f, 10.0f, 10.0f);
+    juce::ColourGradient grad(juce::Colours::white, b.getX(), b.getY(),
+                              juce::Colour(0xffb9bdc0), b.getRight(), b.getBottom(),
+                              false);
+    g.setGradientFill(grad);
+    g.fillEllipse(b);
+    g.setColour(juce::Colour(0xff9aa0a3));
+    g.drawEllipse(b, 0.8f);
+    const auto p1 = centre.getPointOnCircumference(3.2f, slotAngle);
+    const auto p2 = centre.getPointOnCircumference(
+        3.2f, slotAngle + juce::MathConstants<float>::pi);
+    g.setColour(juce::Colour(0xff6f7477));
+    g.drawLine(p1.x, p1.y, p2.x, p2.y, 1.4f);
+}
+
+// Realista panel: soft vertical gradient, drop shadow, bevel highlight on
+// top, inner shadow at the bottom, subtle accent pinstripe, corner screws.
+inline void drawRealisticPanel(juce::Graphics& g, juce::Rectangle<float> b,
+                               juce::Colour accent, float radius)
+{
+    juce::Path shadowPath;
+    shadowPath.addRoundedRectangle(b.translated(0.0f, 3.0f), radius);
+    juce::DropShadow(juce::Colours::black.withAlpha(0.18f), 8, { 0, 2 })
+        .drawForPath(g, shadowPath);
+
+    juce::ColourGradient grad(juce::Colours::white, b.getX(), b.getY(),
+                              juce::Colour(0xffe7e9ea), b.getX(), b.getBottom(),
+                              false);
+    g.setGradientFill(grad);
+    g.fillRoundedRectangle(b, radius);
+    g.setColour(juce::Colour(0xffc4c8ca));
+    g.drawRoundedRectangle(b, radius, 1.0f);
+    // Bevel: bright top edge, shaded bottom edge.
+    g.setColour(juce::Colours::white.withAlpha(0.9f));
+    g.drawLine(b.getX() + radius, b.getY() + 1.0f,
+               b.getRight() - radius, b.getY() + 1.0f, 1.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.10f));
+    g.drawLine(b.getX() + radius, b.getBottom() - 1.0f,
+               b.getRight() - radius, b.getBottom() - 1.0f, 1.0f);
+    // Accent pinstripe just inside the edge.
+    g.setColour(accent.withAlpha(0.35f));
+    g.drawRoundedRectangle(b.reduced(4.0f), juce::jmax(2.0f, radius - 4.0f), 1.0f);
+    if (b.getWidth() > 50.0f && b.getHeight() > 50.0f)
+    {
+        drawPanelScrew(g, { b.getX() + 11.0f, b.getY() + 11.0f }, 0.6f);
+        drawPanelScrew(g, { b.getRight() - 11.0f, b.getY() + 11.0f }, 1.9f);
+        drawPanelScrew(g, { b.getX() + 11.0f, b.getBottom() - 11.0f }, 2.8f);
+        drawPanelScrew(g, { b.getRight() - 11.0f, b.getBottom() - 11.0f }, 0.2f);
+    }
+}
+
 class LookAndFeel : public juce::LookAndFeel_V4
 {
 public:
@@ -316,6 +387,9 @@ public:
         setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::white);
         setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0xffd8d8d8));
         setColour(juce::Slider::textBoxHighlightColourId, accent.withAlpha(0.25f));
+        setColour(juce::ScrollBar::backgroundColourId, juce::Colours::white);
+        setColour(juce::ScrollBar::trackColourId, juce::Colour(0xfff0f0f0));
+        setColour(juce::ScrollBar::thumbColourId, accent);
     }
 
     void setAccent(juce::Colour c)
@@ -326,12 +400,82 @@ public:
         setColour(juce::TextButton::buttonOnColourId, accent.withAlpha(0.12f));
         setColour(juce::ToggleButton::tickColourId, accent);
         setColour(juce::Slider::textBoxHighlightColourId, accent.withAlpha(0.25f));
+        setColour(juce::ScrollBar::thumbColourId, accent);
     }
+
+    // Realista style: chunky hardware rendering in the draw methods below.
+    // Minimalista rendering is unchanged when this is false.
+    void setRealistic(bool shouldBeRealistic) { realistic = shouldBeRealistic; }
+    bool isRealistic() const { return realistic; }
 
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
                           float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                           juce::Slider&) override
     {
+        if (realistic)
+        {
+            // Chunky hardware knob: tick ring, drop shadow, gradient body
+            // with knurled edge, inner cap, accent pointer, highlight.
+            const float r = juce::jmin(width, height) * 0.5f - 10.0f;
+            const auto c = juce::Point<float>(x + width * 0.5f, y + height * 0.5f);
+            for (int i = 0; i <= 10; ++i)
+            {
+                const float t = static_cast<float>(i) / 10.0f;
+                const float a = rotaryStartAngle
+                    + t * (rotaryEndAngle - rotaryStartAngle);
+                const auto p1 = c.getPointOnCircumference(r + 3.0f, a);
+                const auto p2 = c.getPointOnCircumference(r + 7.0f, a);
+                g.setColour(t <= sliderPos ? accent : juce::Colour(0xffbdbdbd));
+                g.drawLine(p1.x, p1.y, p2.x, p2.y, 1.4f);
+            }
+            auto body = juce::Rectangle<float>(c.x - r, c.y - r, r * 2, r * 2);
+            g.setColour(juce::Colours::black.withAlpha(0.22f));
+            g.fillEllipse(body.translated(0.0f, 3.0f));
+            juce::ColourGradient bodyGrad(juce::Colours::white, c.x - r * 0.5f,
+                                          c.y - r * 0.5f,
+                                          juce::Colour(0xffd4d7d9), c.x + r, c.y + r,
+                                          true);
+            g.setGradientFill(bodyGrad);
+            g.fillEllipse(body);
+            // Knurled edge: short radial grooves around the rim.
+            g.setColour(juce::Colour(0xff8f9599).withAlpha(0.45f));
+            for (int i = 0; i < 36; ++i)
+            {
+                const float a = static_cast<float>(i)
+                    * juce::MathConstants<float>::twoPi / 36.0f;
+                const auto p1 = c.getPointOnCircumference(r - 2.5f, a);
+                const auto p2 = c.getPointOnCircumference(r - 0.5f, a);
+                g.drawLine(p1.x, p1.y, p2.x, p2.y, 1.0f);
+            }
+            g.setColour(juce::Colour(0xffa9adb0));
+            g.drawEllipse(body, 1.0f);
+            const float capR = r * 0.62f;
+            auto cap = juce::Rectangle<float>(c.x - capR, c.y - capR,
+                                              capR * 2, capR * 2);
+            juce::ColourGradient capGrad(juce::Colour(0xffeef0f1), c.x, c.y - capR,
+                                         juce::Colours::white, c.x, c.y + capR,
+                                         false);
+            g.setGradientFill(capGrad);
+            g.fillEllipse(cap);
+            g.setColour(juce::Colour(0xffc9ccce));
+            g.drawEllipse(cap, 0.8f);
+            const float angle = rotaryStartAngle
+                + sliderPos * (rotaryEndAngle - rotaryStartAngle);
+            const auto from = c.getPointOnCircumference(r * 0.22f, angle);
+            const auto to = c.getPointOnCircumference(r * 0.88f, angle);
+            juce::Path pointer;
+            pointer.startNewSubPath(from);
+            pointer.lineTo(to);
+            g.setColour(accent);
+            g.strokePath(pointer, juce::PathStrokeType(3.0f,
+                                                       juce::PathStrokeType::curved,
+                                                       juce::PathStrokeType::rounded));
+            g.setColour(juce::Colour(0xff555555));
+            g.fillEllipse(c.x - 2.5f, c.y - 2.5f, 5.0f, 5.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.45f));
+            g.fillEllipse(c.x - r * 0.55f, c.y - r * 0.72f, r * 0.7f, r * 0.32f);
+            return;
+        }
         const float radius = juce::jmin(width, height) * 0.5f - 4.0f;
         const auto centre = juce::Point<float>(x + width * 0.5f, y + height * 0.5f);
         const auto bounds = juce::Rectangle<float>(centre.x - radius, centre.y - radius,
@@ -356,6 +500,40 @@ public:
     void drawComboBox(juce::Graphics& g, int width, int height, bool,
                       int, int, int, int, juce::ComboBox& box) override
     {
+        if (realistic)
+        {
+            // Beveled hardware selector: shadow, gradient face, inset top
+            // shadow, divider before an accent chevron.
+            auto b = juce::Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f);
+            g.setColour(juce::Colours::black.withAlpha(0.18f));
+            g.fillRoundedRectangle(b.translated(0.0f, 2.0f), 7.0f);
+            juce::ColourGradient grad(juce::Colours::white, 0.0f, b.getY(),
+                                      juce::Colour(0xffe4e6e7), 0.0f, b.getBottom(),
+                                      false);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(b, 7.0f);
+            g.setColour(juce::Colours::black.withAlpha(0.12f));
+            g.drawLine(b.getX() + 7.0f, b.getY() + 1.5f,
+                       b.getRight() - 7.0f, b.getY() + 1.5f, 1.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.9f));
+            g.drawLine(b.getX() + 7.0f, b.getBottom() - 1.0f,
+                       b.getRight() - 7.0f, b.getBottom() - 1.0f, 1.0f);
+            g.setColour(box.hasKeyboardFocus(true) ? accent
+                                                   : juce::Colour(0xffb8bcbe));
+            g.drawRoundedRectangle(b, 7.0f, 1.0f);
+            g.setColour(juce::Colour(0xffc9ccce));
+            g.drawLine(width - 28.0f, 5.0f, width - 28.0f, height - 5.0f, 1.0f);
+            const float cx = width - 14.0f, cy = height * 0.5f;
+            juce::Path chevron;
+            chevron.startNewSubPath(cx - 5.0f, cy - 2.5f);
+            chevron.lineTo(cx, cy + 2.5f);
+            chevron.lineTo(cx + 5.0f, cy - 2.5f);
+            g.setColour(accent);
+            g.strokePath(chevron, juce::PathStrokeType(2.0f,
+                                                       juce::PathStrokeType::curved,
+                                                       juce::PathStrokeType::rounded));
+            return;
+        }
         auto bounds = juce::Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f);
         g.setColour(juce::Colours::white);
         g.fillRoundedRectangle(bounds, 8.0f);
@@ -374,6 +552,51 @@ public:
     void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
                           bool highlighted, bool) override
     {
+        if (realistic)
+        {
+            // Physical toggle switch: metal plate, inset slot, sliding
+            // lever knob, accent ring/dot when on, label to the right.
+            const bool on = button.getToggleState();
+            auto plate = juce::Rectangle<float>(
+                1.0f, button.getHeight() * 0.5f - 10.0f, 36.0f, 20.0f);
+            g.setColour(juce::Colours::black.withAlpha(0.18f));
+            g.fillRoundedRectangle(plate.translated(0.0f, 2.0f), 10.0f);
+            juce::ColourGradient plateGrad(
+                highlighted ? juce::Colours::white : juce::Colour(0xfff4f5f5),
+                0.0f, plate.getY(), juce::Colour(0xffd6d9da), 0.0f,
+                plate.getBottom(), false);
+            g.setGradientFill(plateGrad);
+            g.fillRoundedRectangle(plate, 10.0f);
+            g.setColour(juce::Colour(0xffaeb3b6));
+            g.drawRoundedRectangle(plate, 10.0f, 1.0f);
+            auto slot = plate.reduced(5.0f, 6.5f);
+            g.setColour(juce::Colour(0xff9aa0a3).withAlpha(0.55f));
+            g.fillRoundedRectangle(slot, slot.getHeight() * 0.5f);
+            const float knobCx = on ? plate.getRight() - 11.0f : plate.getX() + 11.0f;
+            auto knob = juce::Rectangle<float>(knobCx - 8.0f, plate.getCentreY() - 8.0f,
+                                               16.0f, 16.0f);
+            g.setColour(juce::Colours::black.withAlpha(0.25f));
+            g.fillEllipse(knob.translated(0.0f, 1.5f));
+            juce::ColourGradient knobGrad(juce::Colours::white, knob.getX(),
+                                          knob.getY(), juce::Colour(0xffc9ccce),
+                                          knob.getRight(), knob.getBottom(), false);
+            g.setGradientFill(knobGrad);
+            g.fillEllipse(knob);
+            g.setColour(on ? accent : juce::Colour(0xff9aa0a3));
+            g.drawEllipse(knob, on ? 1.6f : 1.0f);
+            if (on)
+            {
+                g.setColour(accent);
+                g.fillEllipse(knob.getCentreX() - 2.5f, knob.getCentreY() - 2.5f,
+                              5.0f, 5.0f);
+            }
+            g.setColour(juce::Colour(0xff2b2b2b));
+            g.setFont(juce::Font(13.0f));
+            g.drawText(button.getButtonText(),
+                       button.getLocalBounds().withTrimmedLeft(46),
+                       juce::Justification::centredLeft);
+            return;
+        }
         auto box = juce::Rectangle<float>(1.0f, button.getHeight() * 0.5f - 8.0f, 16.0f, 16.0f);
         g.setColour(juce::Colours::white);
         g.fillRoundedRectangle(box, 4.0f);
@@ -397,7 +620,133 @@ public:
                    juce::Justification::centredLeft);
     }
 
+    void drawButtonBackground(juce::Graphics& g, juce::Button& button,
+                              const juce::Colour& backgroundColour,
+                              bool shouldDrawButtonAsHighlighted,
+                              bool shouldDrawButtonAsDown) override
+    {
+        if (!realistic)
+        {
+            juce::LookAndFeel_V4::drawButtonBackground(
+                g, button, backgroundColour,
+                shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+            return;
+        }
+        // Beveled hardware button: shadow and raised gradient face, inset
+        // and darker when pressed, accent face when toggled on.
+        auto b = button.getLocalBounds().toFloat().reduced(0.5f);
+        const bool on = button.getToggleState();
+        if (!shouldDrawButtonAsDown)
+        {
+            g.setColour(juce::Colours::black.withAlpha(0.20f));
+            g.fillRoundedRectangle(b.translated(0.0f, 2.0f), 8.0f);
+        }
+        const auto top = on ? accent.brighter(0.25f) : juce::Colours::white;
+        const auto bottom = on ? accent.darker(0.10f)
+                               : juce::Colour(0xffe0e2e3);
+        juce::ColourGradient grad(shouldDrawButtonAsDown ? bottom : top,
+                                  0.0f, b.getY(),
+                                  shouldDrawButtonAsDown ? top : bottom,
+                                  0.0f, b.getBottom(), false);
+        g.setGradientFill(grad);
+        g.fillRoundedRectangle(b, 8.0f);
+        if (shouldDrawButtonAsHighlighted && !shouldDrawButtonAsDown)
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.10f));
+            g.fillRoundedRectangle(b, 8.0f);
+        }
+        if (shouldDrawButtonAsDown)
+        {
+            g.setColour(juce::Colours::black.withAlpha(0.18f));
+            g.drawLine(b.getX() + 8.0f, b.getY() + 1.5f,
+                       b.getRight() - 8.0f, b.getY() + 1.5f, 1.0f);
+        }
+        else
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.9f));
+            g.drawLine(b.getX() + 8.0f, b.getY() + 1.0f,
+                       b.getRight() - 8.0f, b.getY() + 1.0f, 1.0f);
+        }
+        g.setColour(on ? accent.darker(0.25f) : juce::Colour(0xffb8bcbe));
+        g.drawRoundedRectangle(b, 8.0f, 1.0f);
+    }
+
+    void drawButtonText(juce::Graphics& g, juce::TextButton& button,
+                        bool shouldDrawButtonAsHighlighted,
+                        bool shouldDrawButtonAsDown) override
+    {
+        if (!realistic)
+        {
+            juce::LookAndFeel_V4::drawButtonText(
+                g, button, shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+            return;
+        }
+        g.setFont(getTextButtonFont(button, button.getHeight()));
+        g.setColour(button.getToggleState()
+                        ? juce::Colours::white
+                        : button.findColour(juce::TextButton::textColourOffId));
+        auto bounds = button.getLocalBounds();
+        if (shouldDrawButtonAsDown)
+            bounds.translate(0, 1);
+        g.drawText(button.getButtonText(), bounds,
+                   juce::Justification::centred, true);
+    }
+
+    void drawScrollbar(juce::Graphics& g, juce::ScrollBar&, int x, int y,
+                       int width, int height, bool isScrollbarVertical,
+                       int thumbStartPosition, int thumbSize,
+                       bool isMouseOver, bool isMouseDown) override
+    {
+        // White inset track, accent thumb (gradient in Realista).
+        auto track = juce::Rectangle<float>(static_cast<float>(x),
+                                            static_cast<float>(y),
+                                            static_cast<float>(width),
+                                            static_cast<float>(height));
+        if (realistic)
+        {
+            juce::ColourGradient grad(juce::Colour(0xffdfe1e2), track.getX(),
+                                      track.getY(), juce::Colours::white,
+                                      track.getRight(), track.getBottom(), false);
+            g.setGradientFill(grad);
+        }
+        else
+        {
+            g.setColour(juce::Colours::white);
+        }
+        g.fillRect(track);
+        g.setColour(juce::Colour(0xffe2e2e2));
+        g.drawRect(track, 1.0f);
+        if (thumbSize <= 0)
+            return;
+        auto thumb = isScrollbarVertical
+            ? juce::Rectangle<float>(track.getX() + 2.0f,
+                                     static_cast<float>(thumbStartPosition),
+                                     track.getWidth() - 4.0f,
+                                     static_cast<float>(thumbSize))
+            : juce::Rectangle<float>(static_cast<float>(thumbStartPosition),
+                                     track.getY() + 2.0f,
+                                     static_cast<float>(thumbSize),
+                                     track.getHeight() - 4.0f);
+        const float corner = juce::jmin(thumb.getWidth(), thumb.getHeight()) * 0.5f;
+        if (realistic)
+        {
+            juce::ColourGradient grad(accent.brighter(isMouseOver ? 0.35f : 0.20f),
+                                      thumb.getX(), thumb.getY(),
+                                      accent.darker(isMouseDown ? 0.20f : 0.05f),
+                                      thumb.getRight(), thumb.getBottom(), false);
+            g.setGradientFill(grad);
+        }
+        else
+        {
+            g.setColour(accent.withAlpha(isMouseOver || isMouseDown ? 1.0f : 0.80f));
+        }
+        g.fillRoundedRectangle(thumb, corner);
+    }
+
     juce::Colour accent { 0xff00a8b8 };
+
+private:
+    bool realistic = false;
 };
 
 //==============================================================================
@@ -432,12 +781,25 @@ public:
     SwatchButton() = default;
     juce::Colour colour;
     bool selected = false;
+    bool realistic = false;
     std::function<void()> onClick;
     void paint(juce::Graphics& g) override
     {
         auto b = getLocalBounds().toFloat().reduced(selected ? 1.0f : 3.0f);
+        if (realistic)
+        {
+            g.setColour(juce::Colours::black.withAlpha(0.22f));
+            g.fillEllipse(b.translated(0.0f, 1.5f));
+        }
         g.setColour(colour);
         g.fillEllipse(b);
+        if (realistic)
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.45f));
+            g.fillEllipse(b.getX() + b.getWidth() * 0.18f,
+                          b.getY() + b.getHeight() * 0.10f,
+                          b.getWidth() * 0.45f, b.getHeight() * 0.28f);
+        }
         if (selected)
         {
             g.setColour(colour);
@@ -543,16 +905,30 @@ class PowerButton : public juce::Component
 public:
     PowerButton() = default;
     bool on = true;
+    bool realistic = false;
     juce::Colour accent { 0xff00a8b8 };
     std::function<void()> onClick;
     void paint(juce::Graphics& g) override
     {
         const auto colour = on ? accent : juce::Colour(0xffbbbbbb);
         auto b = getLocalBounds().toFloat().reduced(1.0f);
-        g.setColour(juce::Colours::white);
-        g.fillEllipse(b);
+        if (realistic)
+        {
+            g.setColour(juce::Colours::black.withAlpha(0.22f));
+            g.fillEllipse(b.translated(0.0f, 2.0f));
+            juce::ColourGradient grad(juce::Colours::white, b.getX(), b.getY(),
+                                      juce::Colour(0xffdde0e1), b.getX(),
+                                      b.getBottom(), false);
+            g.setGradientFill(grad);
+            g.fillEllipse(b);
+        }
+        else
+        {
+            g.setColour(juce::Colours::white);
+            g.fillEllipse(b);
+        }
         g.setColour(colour);
-        g.drawEllipse(b, 1.4f);
+        g.drawEllipse(b, realistic ? 1.6f : 1.4f);
         // Power symbol: arc with a gap at the top plus a vertical line.
         const auto centre = b.getCentre();
         const float r = b.getWidth() * 0.28f;
@@ -577,14 +953,22 @@ class BeginnerPanel : public juce::Component
 public:
     BeginnerPanel() = default;
     juce::Colour accent { 0xff00a8b8 };
+    bool realistic = false;
     void setTitle(const juce::String& text) { title = text; repaint(); }
     void paint(juce::Graphics& g) override
     {
         auto b = getLocalBounds().toFloat().reduced(1.0f);
-        g.setColour(juce::Colours::white);
-        g.fillRoundedRectangle(b, 16.0f);
-        g.setColour(accent);
-        g.drawRoundedRectangle(b, 16.0f, 1.4f);
+        if (realistic)
+        {
+            drawRealisticPanel(g, b, accent, 16.0f);
+        }
+        else
+        {
+            g.setColour(juce::Colours::white);
+            g.fillRoundedRectangle(b, 16.0f);
+            g.setColour(accent);
+            g.drawRoundedRectangle(b, 16.0f, 1.4f);
+        }
         if (title.isNotEmpty())
         {
             g.setColour(juce::Colour(0xff2b2b2b));
@@ -599,10 +983,29 @@ private:
 };
 
 //==============================================================================
-// Editor base: header (logo, title, power button, track pill), footer colour swatches,
-// logo splash. Derived editors call EditorBase::paint/resized first and
-// initSize() at the end of their constructor. Content area is between
-// y=86 and height-52.
+// Scrollable content of an editor: paint forwards to the owner's
+// paintContent(), which draws in full design coordinates (header offset
+// included). All derived controls live inside this component.
+class EditorContentComponent : public juce::Component
+{
+public:
+    EditorContentComponent() = default;
+    std::function<void(juce::Graphics&)> onPaint;
+    void paint(juce::Graphics& g) override { if (onPaint) onPaint(g); }
+private:
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EditorContentComponent)
+};
+
+//==============================================================================
+// Editor base: header (logo, title, power button, track pill, Modo and
+// Interfaz buttons), footer colour swatches, logo splash, and a scrollable,
+// resizable content area between y=86 and height-52. Derived editors do
+// NOT override paint/resized: they implement paintContent() (design
+// coordinates, header offset included) and layoutContent(w, h), add all
+// controls as editor children, then call initSize(designW, designH) and
+// applyUiMode() at the end of their constructor. initSize reparents the
+// derived controls into the scrolling content, preserving bounds,
+// visibility and z-order.
 class EditorBase : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -613,6 +1016,23 @@ public:
         setLookAndFeel(&lookAndFeel);
         lastAccentIndex = proc.accentIndex();
         logoImage = loadTintedLogo(proc.accentColour());
+        lastRealisticStyle = proc.isRealisticStyle();
+        lookAndFeel.setRealistic(lastRealisticStyle);
+
+        // Scrolling content first, so the header/footer chrome added below
+        // stays above it. Transparent so the editor background (Minimalista
+        // white or the Realista panel texture) shows through where the
+        // derived paintContent() does not draw.
+        content.onPaint = [this](juce::Graphics& g) { paintContent(g); };
+        content.setOpaque(false);
+        viewport.setOpaque(false);
+        viewport.setColour(juce::Viewport::backgroundColourId,
+                           juce::Colours::transparentBlack);
+        // Vertical bar always shown; horizontal only when content is wider.
+        viewport.setScrollBarsShown(true, true, true, false);
+        viewport.setScrollBarThickness(12);
+        viewport.setViewedComponent(&content, false);
+        addAndMakeVisible(viewport);
 
         titleLabel.setText(title, juce::dontSendNotification);
         titleLabel.setFont(juce::Font(34.0f, juce::Font::bold));
@@ -650,6 +1070,17 @@ public:
         addAndMakeVisible(modeButton);
         lastBeginnerMode = isBeginnerMode();
 
+        // Minimalista / Realista interface style toggle, in the header
+        // under the Modo button.
+        styleButton.setButtonText(isRealisticStyle() ? "Interfaz: Realista"
+                                                     : "Interfaz: Minimalista");
+        styleButton.onClick = [this]
+        {
+            if (auto* param = proc.parameters.getParameter("uiStyle"))
+                param->setValueNotifyingHost(isRealisticStyle() ? 0.0f : 1.0f);
+        };
+        addAndMakeVisible(styleButton);
+
         colourLabel.setText("Colour", juce::dontSendNotification);
         colourLabel.setFont(juce::Font(12.5f));
         colourLabel.setColour(juce::Label::textColourId, juce::Colour(0xff777777));
@@ -664,10 +1095,18 @@ public:
         footerLabel.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(footerLabel);
 
+        titleLabel.setInterceptsMouseClicks(false, false);
+        subtitleLabel.setInterceptsMouseClicks(false, false);
+        trackLabel.setInterceptsMouseClicks(false, false);
+        colourLabel.setInterceptsMouseClicks(false, false);
+        footerLabel.setInterceptsMouseClicks(false, false);
+        powerButton.realistic = lastRealisticStyle;
+
         for (int i = 0; i < 8; ++i)
         {
             swatches[(size_t) i].colour = accentColours()[(size_t) i];
             swatches[(size_t) i].selected = (i == lastAccentIndex);
+            swatches[(size_t) i].realistic = lastRealisticStyle;
             swatches[(size_t) i].onClick = [this, i]
             {
                 if (auto* param = proc.parameters.getParameter("accent"))
@@ -684,40 +1123,158 @@ public:
 
     ~EditorBase() override { setLookAndFeel(nullptr); }
 
-    void initSize(int w, int h) { setSize(w, h); }
+    // Store the design size, lay the derived controls out at that size,
+    // then move them into the scrolling content (bounds, visibility and
+    // z-order preserved; design coordinates are the same inside the
+    // content). The window becomes resizable: smaller than design scrolls,
+    // larger grows the content and re-runs layoutContent().
+    void initSize(int w, int h)
+    {
+        designWidth = w;
+        designHeight = h;
+        // +12 for the vertical scroll bar, so the full design width is
+        // visible at the opening size with no horizontal scrolling.
+        setSize(w + 12, h);
+        layoutContent(w, h);
+
+        std::vector<juce::Component*> toMove;
+        for (auto* child : getChildren())
+            if (!isChrome(child))
+                toMove.push_back(child);
+        for (auto* child : toMove)
+        {
+            const auto bounds = child->getBounds();
+            const bool wasVisible = child->isVisible();
+            removeChildComponent(child);
+            content.addChildComponent(child);
+            child->setBounds(bounds);
+            child->setVisible(wasVisible);
+        }
+
+        content.setSize(w, h);
+        viewport.setBounds(0, 86, getWidth(),
+                           juce::jmax(0, getHeight() - 138));
+        // Content y=86 (just under the header) at the top of the viewport.
+        viewport.setViewPosition(0, 86);
+        setResizeLimits(juce::jmin(640, w), juce::jmin(420, h), 2000, 1300);
+        // After reparenting, so the resizer corner stays an editor child.
+        setResizable(true, true);
+        contentReady = true;
+        splash.toFront(false);
+        applyUiStyle();
+        repaint();
+        content.repaint();
+    }
+
     juce::Colour accent() const { return proc.accentColour(); }
+    int contentWidth() const { return content.getWidth(); }
+    int contentHeight() const { return content.getHeight(); }
 
     bool isBeginnerMode() const
     {
         return proc.parameters.getParameter("uiMode") != nullptr
             && proc.paramValue("uiMode") < 0.5f;
     }
+    bool isRealisticStyle() const { return proc.isRealisticStyle(); }
+
+    // Derived editors implement these instead of paint/resized.
+    // paintContent draws in full design coordinates (header offset y~86
+    // included); layoutContent receives the current content size, which
+    // grows beyond the design size when the window is enlarged.
+    virtual void paintContent(juce::Graphics&) {}
+    virtual void layoutContent(int, int) {}
     // Derived editors override this to show/hide their BeginnerPanel.
     virtual void onUiModeChanged(bool) {}
+    // Derived editors may override this for style-specific visibility.
+    virtual void onUiStyleChanged(bool) {}
     // Call at the end of the derived constructor so the saved mode applies.
     void applyUiMode() { onUiModeChanged(isBeginnerMode()); }
+
+    // Force-sync the Interfaz button, LookAndFeel and every descendant
+    // panel/button with the saved uiStyle, then notify the derived editor.
+    // Called at the end of initSize(); derived editors may call it again.
+    void applyUiStyle()
+    {
+        const bool realisticStyle = isRealisticStyle();
+        lastRealisticStyle = realisticStyle;
+        lookAndFeel.setRealistic(realisticStyle);
+        styleButton.setButtonText(realisticStyle ? "Interfaz: Realista"
+                                                 : "Interfaz: Minimalista");
+        updateDescendantStyle(*this, realisticStyle);
+        sendLookAndFeelChange();
+        onUiStyleChanged(realisticStyle);
+        content.repaint();
+        repaint();
+    }
 
     void drawPanel(juce::Graphics& g, juce::Rectangle<int> area) const
     {
         auto b = area.toFloat();
+        if (isRealisticStyle())
+        {
+            drawRealisticPanel(g, b, accent(), 16.0f);
+            return;
+        }
         g.setColour(juce::Colours::white);
         g.fillRoundedRectangle(b, 16.0f);
         g.setColour(accent());
         g.drawRoundedRectangle(b, 16.0f, 1.2f);
     }
 
+    // Background, header and footer only; the derived content paints
+    // itself inside the viewport via paintContent().
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(juce::Colour(0xfffdfefe));
+        const bool realisticStyle = isRealisticStyle();
+        if (realisticStyle)
+        {
+            ensureRealisticBackground();
+            g.drawImageAt(realisticBackground, 0, 0);
+        }
+        else
+        {
+            g.fillAll(juce::Colour(0xfffdfefe));
+        }
         if (logoImage.isValid())
             g.drawImage(logoImage, 24.0f, 6.0f, 66.0f, 66.0f, 0, 0,
                         logoImage.getWidth(), logoImage.getHeight());
-        g.setColour(accent().withAlpha(0.5f));
-        g.drawLine(16.0f, 80.0f, static_cast<float>(getWidth() - 16), 80.0f, 1.0f);
+        if (realisticStyle)
+        {
+            // Engraved header and footer dividers.
+            g.setColour(juce::Colours::black.withAlpha(0.22f));
+            g.drawLine(16.0f, 80.0f, static_cast<float>(getWidth() - 16), 80.0f, 1.0f);
+            g.drawLine(16.0f, static_cast<float>(getHeight() - 52),
+                       static_cast<float>(getWidth() - 16),
+                       static_cast<float>(getHeight() - 52), 1.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.85f));
+            g.drawLine(16.0f, 81.0f, static_cast<float>(getWidth() - 16), 81.0f, 1.0f);
+            g.drawLine(16.0f, static_cast<float>(getHeight() - 51),
+                       static_cast<float>(getWidth() - 16),
+                       static_cast<float>(getHeight() - 51), 1.0f);
+        }
+        else
+        {
+            g.setColour(accent().withAlpha(0.5f));
+            g.drawLine(16.0f, 80.0f, static_cast<float>(getWidth() - 16), 80.0f, 1.0f);
+        }
         // Track pill
         auto pill = trackLabel.getBounds().expanded(14, 4).toFloat();
-        g.setColour(juce::Colours::white);
-        g.fillRoundedRectangle(pill, pill.getHeight() * 0.5f);
+        if (realisticStyle)
+        {
+            g.setColour(juce::Colours::black.withAlpha(0.18f));
+            g.fillRoundedRectangle(pill.translated(0.0f, 2.0f),
+                                   pill.getHeight() * 0.5f);
+            juce::ColourGradient grad(juce::Colours::white, pill.getX(), pill.getY(),
+                                      juce::Colour(0xffe2e4e5), pill.getX(),
+                                      pill.getBottom(), false);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(pill, pill.getHeight() * 0.5f);
+        }
+        else
+        {
+            g.setColour(juce::Colours::white);
+            g.fillRoundedRectangle(pill, pill.getHeight() * 0.5f);
+        }
         g.setColour(accent());
         g.drawRoundedRectangle(pill, pill.getHeight() * 0.5f, 1.2f);
         g.fillEllipse(pill.getX() + 10.0f, pill.getCentreY() - 3.0f, 6.0f, 6.0f);
@@ -725,18 +1282,41 @@ public:
 
     void resized() override
     {
-        titleLabel.setBounds(104, 8, 340, 40);
-        subtitleLabel.setBounds(106, 48, 340, 20);
+        // Positions the resizer corner added by setResizable().
+        juce::AudioProcessorEditor::resized();
+
+        // Header: title shrinks before it can reach the button stack;
+        // Modo over Interfaz, then power, then the track pill.
+        const int titleWidth = juce::jlimit(60, 340, getWidth() - 582);
+        titleLabel.setBounds(104, 8, titleWidth, 40);
+        subtitleLabel.setBounds(106, 48, titleWidth, 20);
         trackLabel.setBounds(getWidth() - 230, 24, 180, 24);
         powerButton.setBounds(getWidth() - 286, 19, 34, 34);
-        modeButton.setBounds(getWidth() - 470, 22, 170, 30);
+        modeButton.setBounds(getWidth() - 470, 12, 170, 26);
+        styleButton.setBounds(getWidth() - 470, 42, 170, 26);
         colourLabel.setBounds(24, getHeight() - 40, 52, 24);
         for (int i = 0; i < 8; ++i)
             swatches[(size_t) i].setBounds(80 + i * 34, getHeight() - 42, 28, 28);
         // Right of the colour swatches, clear of them (they end at x=352).
         footerLabel.setBounds(364, getHeight() - 40,
                               juce::jmax(0, getWidth() - 388), 24);
+
+        viewport.setBounds(0, 86, getWidth(),
+                           juce::jmax(0, getHeight() - 138));
         splash.setBounds(getLocalBounds());
+        splash.toFront(false);
+
+        if (!contentReady)
+            return;
+        // Larger than design: grow the content and re-layout. Smaller:
+        // content stays at design size and the viewport scrolls.
+        const int newWidth = juce::jmax(designWidth, viewport.getWidth() - 12);
+        const int newHeight = juce::jmax(designHeight, viewport.getHeight() + 138);
+        if (newWidth != content.getWidth() || newHeight != content.getHeight())
+        {
+            content.setSize(newWidth, newHeight);
+            layoutContent(newWidth, newHeight);
+        }
     }
 
     virtual void onTimerTick() {}
@@ -762,6 +1342,7 @@ private:
             modeButton.setButtonText(lastBeginnerMode ? "Modo: Principiante"
                                                       : "Modo: Avanzado");
             onUiModeChanged(lastBeginnerMode);
+            content.repaint();
             repaint();
         }
         if (powerButton.on != proc.isPowered() || powerButton.accent != accent())
@@ -769,6 +1350,7 @@ private:
             powerButton.on = proc.isPowered();
             powerButton.accent = accent();
             powerButton.repaint();
+            content.repaint();
         }
         if (proc.accentIndex() != lastAccentIndex)
         {
@@ -779,9 +1361,13 @@ private:
             titleLabel.setColour(juce::Label::textColourId, accent());
             for (int i = 0; i < 8; ++i)
                 swatches[(size_t) i].selected = (i == lastAccentIndex);
+            updateDescendantStyle(*this, lastRealisticStyle);
             sendLookAndFeelChange();
+            content.repaint();
             repaint();
         }
+        if (isRealisticStyle() != lastRealisticStyle)
+            applyUiStyle();
         onTimerTick();
     }
 
@@ -796,10 +1382,89 @@ private:
         }
     }
 
+    bool isChrome(const juce::Component* child) const
+    {
+        if (child == &viewport || child == &titleLabel
+            || child == &subtitleLabel || child == &trackLabel
+            || child == &powerButton || child == &modeButton
+            || child == &styleButton || child == &colourLabel
+            || child == &footerLabel || child == &splash)
+            return true;
+        for (const auto& swatch : swatches)
+            if (child == &swatch)
+                return true;
+        return false;
+    }
+
+    // Push the style (and current accent) into every descendant panel or
+    // custom button, wherever the derived editor placed it.
+    void updateDescendantStyle(juce::Component& parent, bool realisticStyle)
+    {
+        for (auto* child : parent.getChildren())
+        {
+            if (auto* panel = dynamic_cast<BeginnerPanel*>(child))
+            {
+                panel->realistic = realisticStyle;
+                panel->accent = accent();
+                panel->repaint();
+            }
+            else if (auto* power = dynamic_cast<PowerButton*>(child))
+            {
+                power->realistic = realisticStyle;
+                power->accent = accent();
+                power->repaint();
+            }
+            else if (auto* swatch = dynamic_cast<SwatchButton*>(child))
+            {
+                swatch->realistic = realisticStyle;
+                swatch->repaint();
+            }
+            updateDescendantStyle(*child, realisticStyle);
+        }
+    }
+
+    // Cached Realista background: soft vertical gradient with faint
+    // brushed horizontal lines, re-rendered only when the size changes.
+    void ensureRealisticBackground()
+    {
+        const int w = juce::jmax(1, getWidth());
+        const int h = juce::jmax(1, getHeight());
+        if (realisticBackground.isValid()
+            && realisticBackground.getWidth() == w
+            && realisticBackground.getHeight() == h)
+            return;
+        juce::Image image(juce::Image::ARGB, w, h, true);
+        juce::Graphics ig(image);
+        juce::ColourGradient grad(juce::Colour(0xfffbfbfb), 0.0f, 0.0f,
+                                  juce::Colour(0xffe6e8e9), 0.0f,
+                                  static_cast<float>(h), false);
+        ig.setGradientFill(grad);
+        ig.fillAll();
+        for (int y = 0; y < h; y += 3)
+        {
+            const auto hash = static_cast<juce::uint32>(y) * 2654435761u;
+            const float alpha = 0.015f
+                + 0.035f * static_cast<float>(hash >> 24) / 255.0f;
+            ig.setColour(((y / 3) % 2 == 0 ? juce::Colours::white
+                                           : juce::Colour(0xffb9bdc0))
+                             .withAlpha(alpha));
+            ig.drawHorizontalLine(y, 0.0f, static_cast<float>(w));
+        }
+        realisticBackground = image;
+    }
+
     LookAndFeel lookAndFeel;
+    EditorContentComponent content;
+    juce::Viewport viewport;
     PowerButton powerButton;
     juce::TextButton modeButton;
+    juce::TextButton styleButton;
     bool lastBeginnerMode = false;
+    bool lastRealisticStyle = false;
+    int designWidth = 0;
+    int designHeight = 0;
+    bool contentReady = false;
+    juce::Image realisticBackground;
     juce::Label titleLabel, subtitleLabel, trackLabel, colourLabel, footerLabel;
     std::array<SwatchButton, 8> swatches;
     juce::Image logoImage;

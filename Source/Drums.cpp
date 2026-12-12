@@ -214,6 +214,47 @@ juce::String roomTypeName(int type)
         roomPresets[(size_t) juce::jlimit(0, numRoomTypes - 1, type)].name);
 }
 
+// Rug material: density factor for high-frequency absorption. Lana at the
+// default thickness/length is normalised to ~1 so projects saved before
+// 1.5.0 (which only had the roomRug amount) keep their sound.
+constexpr int numRugTypes = 5;
+constexpr std::array<float, numRugTypes> rugDensity {
+    0.0f, 0.65f, 1.0f, 0.80f, 1.15f
+};
+juce::StringArray rugTypeNames()
+{
+    return { "Sin tapete",
+             juce::String::fromUTF8("Algod\xc3\xb3" "n"),
+             "Lana",
+             juce::String::fromUTF8("Sint\xc3\xa9" "tico"),
+             "Persa" };
+}
+
+// Acoustic panel designs and their physical behaviour in the room engine:
+// hfAbsorb (foam/fabric), diffuse (diffusers/slats), reflect (bright
+// wood), bass (corner traps absorbing lows). Scaled by panelAmount.
+constexpr int numPanelDesigns = 7;
+struct PanelBehaviour { float hfAbsorb, diffuse, reflect, bass; };
+constexpr std::array<PanelBehaviour, numPanelDesigns> panelBehaviours {{
+    { 0.00f, 0.00f, 0.00f, 0.00f }, // Sin paneles
+    { 1.00f, 0.15f, 0.00f, 0.10f }, // Espuma piramidal
+    { 0.85f, 0.20f, 0.05f, 0.25f }, // Paneles de tela
+    { 0.10f, 1.00f, 0.35f, 0.05f }, // Difusores de madera
+    { 0.25f, 0.55f, 0.80f, 0.05f }, // Listones de madera
+    { 0.15f, 0.05f, 0.00f, 1.00f }, // Bass traps esquinas
+    { 0.70f, 0.80f, 0.30f, 0.60f }  // Mixto
+}};
+juce::StringArray panelDesignNames()
+{
+    return { "Sin paneles", "Espuma piramidal", "Paneles de tela",
+             "Difusores de madera", "Listones de madera",
+             "Bass traps esquinas", "Mixto" };
+}
+juce::StringArray panelPlacementNames()
+{
+    return { "Pared trasera", "Laterales", "Todas" };
+}
+
 } // namespace
 
 class DrumsEditor;
@@ -384,6 +425,13 @@ public:
         smoothedSize = paramValue("roomSize") / 100.0f;
         smoothedAcoustic = paramValue("roomAcoustic") / 100.0f;
         smoothedRug = paramValue("roomRug") / 100.0f;
+        smoothedRugThickness = paramValue("rugThickness");
+        smoothedRugLength = paramValue("rugLength");
+        smoothedPanelAmount = paramValue("panelAmount") / 100.0f;
+        rugAbsorbState = smoothedRug;
+        panelHfState = panelDiffuseState = 0.0f;
+        panelReflectState = panelBassState = 0.0f;
+        fdnLowState.fill(0.0);
         smoothedDecay = paramValue("roomDecay") / 100.0f;
         smoothedEarly = paramValue("roomEarly") / 100.0f;
         smoothedTone = paramValue("tone") / 50.0f;
@@ -625,6 +673,22 @@ private:
                                          0.0f, 100.0f, 50.0f));
         layout.add(jzare::floatParameter("roomEarly", "Reflexiones",
                                          0.0f, 100.0f, 60.0f));
+        // Rug material / thickness / length (1.5.0). Defaults reproduce
+        // the pre-1.5.0 roomRug amount, so old projects sound the same.
+        layout.add(jzare::choiceParameter("rugType", "Tapete",
+                                          rugTypeNames(), 2));
+        layout.add(jzare::floatParameter("rugThickness", "Grosor tapete",
+                                         0.0f, 30.0f, 10.0f));
+        layout.add(jzare::floatParameter("rugLength", "Largo tapete",
+                                         0.5f, 6.0f, 3.0f));
+        // Acoustic panels (1.5.0): design, amount and placement.
+        layout.add(jzare::choiceParameter("panelDesign", "Paneles",
+                                          panelDesignNames(), 0));
+        layout.add(jzare::floatParameter("panelAmount", "Cantidad paneles",
+                                         0.0f, 100.0f, 50.0f));
+        layout.add(jzare::choiceParameter("panelPlacement",
+                                          "Ubicacion paneles",
+                                          panelPlacementNames(), 0));
 
         // Master bus glue saturation and tone (low/high shelf tilt).
         layout.add(jzare::floatParameter("glue", "Glue",
@@ -633,6 +697,7 @@ private:
                                          -50.0f, 50.0f, 0.0f));
 
         layout.add(jzare::beginnerModeParameter());
+        layout.add(jzare::uiStyleParameter());
         layout.add(jzare::accentParameter());
         layout.add(jzare::powerParameter());
         return layout;
@@ -1388,6 +1453,7 @@ private:
         fdnLpState.fill(0.0);
         fdnDcState.fill(0.0);
         fdnDcPrev.fill(0.0);
+        fdnLowState.fill(0.0);
         wetLpStateL = wetLpStateR = 0.0;
         wetHpL.reset();
         wetHpR.reset();
@@ -1438,9 +1504,51 @@ private:
         smooth(smoothedDecay, paramValue("roomDecay") / 100.0f);
         smooth(smoothedEarly, paramValue("roomEarly") / 100.0f);
         smooth(smoothedTone, paramValue("tone") / 50.0f);
+        smooth(smoothedRugThickness, paramValue("rugThickness"));
+        smooth(smoothedRugLength, paramValue("rugLength"));
+        smooth(smoothedPanelAmount, paramValue("panelAmount") / 100.0f);
 
         const float acoustic = smoothedAcoustic;
-        const float rug = smoothedRug;
+        // Effective rug absorption: legacy amount x material density x
+        // thickness x length. Thin/small/light = brighter, thick/large/
+        // dense (lana, persa) = warmer. Smoothed so switching material
+        // never clicks.
+        const int rugType = juce::jlimit(0, numRugTypes - 1,
+                                         static_cast<int>(paramValue("rugType")));
+        const float thickFactor = juce::jlimit(0.25f, 1.60f,
+                                               0.30f + smoothedRugThickness / 14.0f);
+        const float lengthFactor = juce::jlimit(0.35f, 1.45f,
+                                                0.40f + smoothedRugLength / 5.0f);
+        smooth(rugAbsorbState, juce::jlimit(0.0f, 1.0f,
+                                            smoothedRug
+                                                * rugDensity[(size_t) rugType]
+                                                * thickFactor * lengthFactor));
+        const float rug = rugAbsorbState;
+
+        // Acoustic panels: behaviour of the chosen design, scaled by
+        // amount and placement, smoothed like the rug.
+        const int panelDesign = juce::jlimit(0, numPanelDesigns - 1,
+                                             static_cast<int>(paramValue("panelDesign")));
+        const int placement = juce::jlimit(0, 2,
+                                           static_cast<int>(paramValue("panelPlacement")));
+        const float placeFactor = placement == 1 ? 0.85f
+                                  : placement == 2 ? 1.15f : 1.0f;
+        const auto& behaviour = panelBehaviours[(size_t) panelDesign];
+        const float panelAmt = juce::jlimit(0.0f, 1.0f,
+                                            smoothedPanelAmount * placeFactor);
+        smooth(panelHfState, behaviour.hfAbsorb * panelAmt);
+        smooth(panelDiffuseState, behaviour.diffuse * panelAmt);
+        smooth(panelReflectState, behaviour.reflect * panelAmt);
+        smooth(panelBassState, behaviour.bass * panelAmt);
+        const float panelHf = panelHfState;
+        const float panelDiffuse = panelDiffuseState;
+        const float panelReflect = panelReflectState;
+        const float panelBass = panelBassState;
+        roomEarlyDiffuse = juce::jlimit(0.0f, 1.0f, panelDiffuse);
+        // Bass traps: low-frequency damping inside the FDN feedback.
+        roomBassTrapCoeff = 0.38f * panelBass;
+        roomLowAlpha = 1.0 - std::exp(-juce::MathConstants<double>::twoPi
+                                      * 180.0 / sr);
         // Size stretches every delay (early taps, diffusion, FDN lines).
         roomDelayScale = smoothSizeScale * (0.55f + 0.90f * smoothedSize);
         roomPredelaySamples = smoothPredelayMs * 0.001f
@@ -1451,7 +1559,9 @@ private:
         const float rt60 = juce::jlimit(
             0.12f, 7.0f,
             smoothRt60 * std::exp(-1.05f + 2.10f * smoothedDecay)
-                * (1.30f - 0.90f * acoustic) * (1.0f - 0.25f * rug));
+                * (1.30f - 0.90f * acoustic) * (1.0f - 0.25f * rug)
+                * (1.0f - 0.35f * panelHf) * (1.0f - 0.10f * panelBass)
+                * (1.0f + 0.05f * panelDiffuse));
         static constexpr std::array<float, 8> baseDelays {
             0.0297f, 0.0371f, 0.0411f, 0.0437f,
             0.0530f, 0.0590f, 0.0670f, 0.0730f
@@ -1466,7 +1576,8 @@ private:
         const float dampFreq = juce::jlimit(
             900.0f, 16000.0f,
             smoothDampFreq * (1.25f - 0.75f * rug)
-                * (1.15f - 0.55f * acoustic));
+                * (1.15f - 0.55f * acoustic)
+                * (1.0f - 0.45f * panelHf) * (1.0f + 0.25f * panelReflect));
         roomDampAlpha = 1.0 - std::exp(-juce::MathConstants<double>::twoPi
                                        * dampFreq / sr);
         // Wet brightness: rug sweeps the absorption low-pass from open
@@ -1474,23 +1585,35 @@ private:
         const float wetLpFreq = std::exp(std::log(15000.0f)
                                          + rug * (std::log(1600.0f)
                                                   - std::log(15000.0f)))
-                                * (1.0f - 0.35f * acoustic);
+                                * (1.0f - 0.35f * acoustic)
+                                * (1.0f - 0.40f * panelHf)
+                                * (1.0f + 0.20f * panelReflect);
         roomWetLpAlpha = 1.0 - std::exp(-juce::MathConstants<double>::twoPi
                                         * wetLpFreq / sr);
         roomEarlyGain = smoothEarlyLevel * (0.35f + 0.85f * smoothedEarly)
-                        * (1.20f - 0.75f * acoustic) * (1.0f - 0.35f * rug);
-        roomDiffusionCoeff = juce::jlimit(0.05f, 0.75f,
+                        * (1.20f - 0.75f * acoustic) * (1.0f - 0.35f * rug)
+                        * (1.0f - 0.45f * panelHf)
+                        * (1.0f + 0.15f * panelDiffuse)
+                        * (1.0f + 0.10f * panelReflect);
+        roomDiffusionCoeff = juce::jlimit(0.05f, 0.80f,
                                           smoothDiffusion
-                                              * (1.0f - 0.30f * acoustic));
-        roomInputGain = 0.50f * (1.0f - 0.30f * acoustic);
+                                              * (1.0f - 0.30f * acoustic)
+                                              + 0.35f * panelDiffuse
+                                              - 0.08f * panelHf);
+        roomInputGain = 0.50f * (1.0f - 0.30f * acoustic)
+                        * (1.0f - 0.15f * panelHf);
         const float amount = paramValue("room") / 100.0f;
         wetGainTarget = std::pow(amount, 1.4f) * smoothWetLevel
                         * (1.05f - 0.45f * acoustic) * (1.0f - 0.15f * rug)
+                        * (1.0f - 0.25f * panelHf)
+                        * (1.0f + 0.08f * panelDiffuse)
                         * 0.85f;
-        if (std::abs(smoothHpFreq - lastWetHpFreq) > 1.0f)
+        // Bass traps also lift the wet high-pass a little: tighter lows.
+        const float effectiveHpFreq = smoothHpFreq * (1.0f + 0.60f * panelBass);
+        if (std::abs(effectiveHpFreq - lastWetHpFreq) > 1.0f)
         {
-            lastWetHpFreq = smoothHpFreq;
-            const auto coeffs = jzare::makeBiquad(3, smoothHpFreq, 0.0,
+            lastWetHpFreq = effectiveHpFreq;
+            const auto coeffs = jzare::makeBiquad(3, effectiveHpFreq, 0.0,
                                                   0.707, sr);
             wetHpL.c = coeffs;
             wetHpR.c = coeffs;
@@ -1535,11 +1658,20 @@ private:
             const float delay = roomPredelaySamples
                                 + tapTimes[tap] * roomDelayScale
                                       * static_cast<float>(sr);
-            const float gain = 0.55f * std::exp(-0.32f * static_cast<float>(tap));
-            const float panL = (tap % 2 == 0) ? 0.9f : 0.45f;
-            const float panR = (tap % 2 == 0) ? 0.45f : 0.9f;
-            earlyOutL += readCircular(earlyL, earlyPos, delay) * gain * panL;
-            earlyOutR += readCircular(earlyR, earlyPos, delay) * gain * panR;
+            // Diffusers scatter the taps: slower gain decay, pans move
+            // towards centre and each tap bleeds to the other side, so
+            // flutter becomes a diffuse wash while decay is preserved.
+            const float gain = 0.55f * std::exp(
+                -(0.32f - 0.18f * roomEarlyDiffuse) * static_cast<float>(tap));
+            float panL = (tap % 2 == 0) ? 0.9f : 0.45f;
+            float panR = (tap % 2 == 0) ? 0.45f : 0.9f;
+            panL += (0.68f - panL) * roomEarlyDiffuse;
+            panR += (0.68f - panR) * roomEarlyDiffuse;
+            const float tapL = readCircular(earlyL, earlyPos, delay);
+            const float tapR = readCircular(earlyR, earlyPos, delay);
+            const float cross = 0.35f * roomEarlyDiffuse;
+            earlyOutL += (tapL * panL + tapR * cross) * gain;
+            earlyOutR += (tapR * panR + tapL * cross) * gain;
         }
 
         // Pre-delayed signal into diffusion, then the FDN.
@@ -1569,7 +1701,11 @@ private:
                               + 0.995 * fdnDcState[i];
             fdnDcPrev[i] = fdnLpState[i];
             fdnDcState[i] = dc;
-            damped[i] = dc;
+            // Bass traps absorb lows in the feedback: subtract a slow
+            // low-passed copy, so kick/tom buildup decays faster.
+            fdnLowState[i] += roomLowAlpha * (dc - fdnLowState[i]);
+            damped[i] = dc - static_cast<double>(roomBassTrapCoeff)
+                                 * fdnLowState[i];
             sum += dc;
         }
         float fdnL = 0.0f, fdnR = 0.0f;
@@ -1654,6 +1790,7 @@ private:
     std::array<double, 8> fdnLpState {};
     std::array<double, 8> fdnDcState {};
     std::array<double, 8> fdnDcPrev {};
+    std::array<double, 8> fdnLowState {};
     std::array<float, 8> fdnDelaySamples {};
     std::array<float, 8> fdnGain {};
     std::array<Allpass, 4> diffusers;
@@ -1666,6 +1803,12 @@ private:
     float wetGainState = 0.0f, wetGainTarget = 0.0f;
     float smoothedSize = 0.5f, smoothedAcoustic = 0.35f, smoothedRug = 0.25f;
     float smoothedDecay = 0.5f, smoothedEarly = 0.6f, smoothedTone = 0.0f;
+    float smoothedRugThickness = 10.0f, smoothedRugLength = 3.0f;
+    float smoothedPanelAmount = 0.5f, rugAbsorbState = 0.25f;
+    float panelHfState = 0.0f, panelDiffuseState = 0.0f;
+    float panelReflectState = 0.0f, panelBassState = 0.0f;
+    float roomEarlyDiffuse = 0.0f, roomBassTrapCoeff = 0.0f;
+    double roomLowAlpha = 0.02;
     float smoothRt60 = 0.8f, smoothSizeScale = 0.85f, smoothPredelayMs = 10.0f;
     float smoothEarlyLevel = 0.65f, smoothWetLevel = 0.7f;
     float smoothDampFreq = 7500.0f, smoothDiffusion = 0.6f, smoothHpFreq = 140.0f;
@@ -1952,6 +2095,14 @@ public:
 
     int kitVisual = 0;   // visual style of the selected drum kit
     juce::String kitName;
+    // Realistic style + room state, synced from the parameters.
+    bool realistic = false;
+    int roomType = 2;
+    int rugType = 2;
+    float rugThicknessMm = 10.0f, rugLengthM = 3.0f, rugAmount = 0.25f;
+    int panelDesign = 0;
+    float panelAmount = 0.5f;
+    int panelPlacement = 0;
     std::function<juce::Colour()> accentProvider;
     std::function<void(int)> onDrumClicked;
 
@@ -1982,6 +2133,11 @@ public:
         const juce::Colour accent = accentProvider ? accentProvider()
                                                    : juce::Colour(0xff00a8b8);
         const auto area = getLocalBounds().toFloat();
+        if (realistic)
+        {
+            paintRealistic(g, accent);
+            return;
+        }
         const bool digital = (kitVisual >= 4 && kitVisual <= 6);
 
         // Kit name, clear in the Studio view.
@@ -2181,6 +2337,860 @@ private:
                    juce::Justification::centred);
     }
 
+    // ---- Realistic room view (1.5.0) ------------------------------------
+    // Original scene drawn with gradients/shapes/shadows only. Only the
+    // "Estudio" room type shows the user's studio (desk by a curtained
+    // window, laptop, headphones, MIDI keyboard with coloured pads);
+    // every other room type has its own realistic style. The kit stays
+    // clickable and flashes exactly like the minimalist line-art view.
+    float floorYFor(juce::Rectangle<float> area) const
+    {
+        const float frac = roomType == 5 ? 0.76f
+                           : roomType == 7 ? 0.72f : 0.68f;
+        return area.getY() + area.getHeight() * frac;
+    }
+
+    static void fillQuad(juce::Graphics& g, float x1, float y1, float x2,
+                         float y2, float x3, float y3, float x4, float y4,
+                         juce::Colour colour)
+    {
+        juce::Path path;
+        path.addQuadrilateral(x1, y1, x2, y2, x3, y3, x4, y4);
+        g.setColour(colour);
+        g.fillPath(path);
+    }
+
+    static void vGradient(juce::Graphics& g, juce::Rectangle<float> rect,
+                          juce::Colour top, juce::Colour bottom)
+    {
+        juce::ColourGradient grad(top, rect.getX(), rect.getY(), bottom,
+                                  rect.getX(), rect.getBottom(), false);
+        g.setGradientFill(grad);
+        g.fillRect(rect);
+    }
+
+    static void softShadow(juce::Graphics& g, juce::Rectangle<float> rect,
+                           float alpha)
+    {
+        for (int i = 3; i >= 1; --i)
+        {
+            g.setColour(juce::Colours::black.withAlpha(alpha / (float) i));
+            g.fillEllipse(rect.expanded((float) i * 5.0f, (float) i * 2.0f));
+        }
+    }
+
+    void drawWallAndFloor(juce::Graphics& g, juce::Rectangle<float> area,
+                          float floorY)
+    {
+        const float w = area.getWidth(), h = area.getHeight();
+        const float x = area.getX(), y = area.getY();
+        juce::Colour wallTop, wallBottom, floorTop, floorBottom;
+        switch (roomType)
+        {
+            case 0: wallTop = juce::Colour(0xff3a3f45); wallBottom = juce::Colour(0xff26292e);
+                    floorTop = juce::Colour(0xff33373c); floorBottom = juce::Colour(0xff1d1f22); break;
+            case 1: wallTop = juce::Colour(0xfff2e3cb); wallBottom = juce::Colour(0xffe3cba6);
+                    floorTop = juce::Colour(0xffb98a5e); floorBottom = juce::Colour(0xff8a623e); break;
+            case 2: wallTop = juce::Colour(0xfff6ead6); wallBottom = juce::Colour(0xffe8d3b4);
+                    floorTop = juce::Colour(0xffc49a6b); floorBottom = juce::Colour(0xff966f45); break;
+            case 3: wallTop = juce::Colour(0xfff3e6cf); wallBottom = juce::Colour(0xffdec39c);
+                    floorTop = juce::Colour(0xffa87c50); floorBottom = juce::Colour(0xff7d5732); break;
+            case 4: wallTop = juce::Colour(0xff9aa0a3); wallBottom = juce::Colour(0xff767c80);
+                    floorTop = juce::Colour(0xff8b9094); floorBottom = juce::Colour(0xff5f6468); break;
+            case 5: wallTop = juce::Colour(0xff8d8578); wallBottom = juce::Colour(0xff655e52);
+                    floorTop = juce::Colour(0xff7a7264); floorBottom = juce::Colour(0xff4e483e); break;
+            case 6: wallTop = juce::Colour(0xffdff2f0); wallBottom = juce::Colour(0xffb7dedb);
+                    floorTop = juce::Colour(0xffcfe8e6); floorBottom = juce::Colour(0xff9fc6c2); break;
+            default: wallTop = juce::Colour(0xff8ec9ee); wallBottom = juce::Colour(0xffdff3ff);
+                     floorTop = juce::Colour(0xff7fae56); floorBottom = juce::Colour(0xff4e7a35); break;
+        }
+        vGradient(g, { x, y, w, floorY - y }, wallTop, wallBottom);
+        vGradient(g, { x, floorY, w, y + h - floorY }, floorTop, floorBottom);
+
+        if (roomType == 7) // Exterior: sun, clouds, distant tree line
+        {
+            const auto sun = juce::Rectangle<float>(x + w * 0.82f, y + h * 0.06f,
+                                                    w * 0.09f, w * 0.09f);
+            softShadow(g, sun, 0.10f);
+            g.setColour(juce::Colour(0xffffe9a8));
+            g.fillEllipse(sun);
+            g.setColour(juce::Colours::white.withAlpha(0.85f));
+            for (int i = 0; i < 4; ++i)
+            {
+                const float cx = x + w * (0.10f + 0.24f * (float) i);
+                const float cy = y + h * (0.08f + 0.05f * (float) (i % 2));
+                g.fillEllipse(cx, cy, w * 0.16f, h * 0.055f);
+                g.fillEllipse(cx + w * 0.05f, cy - h * 0.025f, w * 0.10f, h * 0.05f);
+            }
+            g.setColour(juce::Colour(0xff5d8a44).withAlpha(0.8f));
+            for (int i = 0; i < 14; ++i)
+            {
+                const float tx = x + w * (float) i / 13.0f;
+                g.fillEllipse(tx - w * 0.035f, floorY - h * 0.10f,
+                              w * 0.07f, h * 0.12f);
+            }
+        }
+        else if (roomType == 6) // Bano: wall + floor tiles
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.55f));
+            for (float tx = x; tx < x + w; tx += w / 14.0f)
+                g.drawLine(tx, y, tx, floorY, 1.0f);
+            for (float ty = y; ty < floorY; ty += h / 12.0f)
+                g.drawLine(x, ty, x + w, ty, 1.0f);
+            g.setColour(juce::Colour(0xff6fa8a3).withAlpha(0.5f));
+            for (int i = 0; i <= 10; ++i)
+            {
+                const float tx = x + w * (float) i / 10.0f;
+                g.drawLine(x + w * 0.5f + (tx - x - w * 0.5f) * 0.55f, floorY,
+                           tx, y + h, 1.0f);
+            }
+        }
+        else if (roomType == 4 || roomType == 5) // concrete / stone joints
+        {
+            g.setColour(juce::Colours::black.withAlpha(0.16f));
+            for (float ty = y + h * 0.10f; ty < floorY; ty += h * 0.11f)
+                g.drawLine(x, ty, x + w, ty, 1.2f);
+            for (int row = 0; row < 7; ++row)
+                for (float tx = x + ((row % 2) ? w * 0.08f : 0.0f);
+                     tx < x + w; tx += w * 0.16f)
+                    g.drawLine(tx, y + h * 0.10f * (float) row, tx,
+                               y + h * 0.10f * (float) (row + 1), 1.0f);
+        }
+        else if (roomType != 0) // wood floor planks in perspective
+        {
+            g.setColour(juce::Colours::black.withAlpha(0.18f));
+            for (int i = 0; i <= 12; ++i)
+            {
+                const float tx = x + w * (float) i / 12.0f;
+                g.drawLine(x + w * 0.5f + (tx - x - w * 0.5f) * 0.45f, floorY,
+                           tx, y + h, 1.1f);
+            }
+            for (int i = 1; i < 5; ++i)
+            {
+                const float t = (float) i / 5.0f;
+                const float ty = floorY + (y + h - floorY) * t * t;
+                g.drawLine(x, ty, x + w, ty, 1.0f);
+            }
+        }
+        // Baseboard / horizon shadow where wall meets floor.
+        g.setColour(juce::Colours::black.withAlpha(roomType == 7 ? 0.10f : 0.22f));
+        g.fillRect(x, floorY - 2.0f, w, 4.0f);
+        // Side-wall shading for depth (not outdoors).
+        if (roomType != 7)
+        {
+            fillQuad(g, x, y, x + w * 0.07f, y + h * 0.05f,
+                     x + w * 0.07f, floorY, x, floorY,
+                     juce::Colours::black.withAlpha(0.13f));
+            fillQuad(g, x + w, y, x + w * 0.93f, y + h * 0.05f,
+                     x + w * 0.93f, floorY, x + w, floorY,
+                     juce::Colours::black.withAlpha(0.13f));
+        }
+    }
+
+    void drawPanelCell(juce::Graphics& g, juce::Rectangle<float> cell,
+                       int design, int index)
+    {
+        softShadow(g, cell.withY(cell.getBottom() - 4.0f).withHeight(8.0f), 0.12f);
+        switch (design)
+        {
+            case 1: // Espuma piramidal: shaded pyramids
+            {
+                g.setColour(juce::Colour(0xff2e3238));
+                g.fillRect(cell);
+                const int n = 4;
+                for (int r = 0; r < n; ++r)
+                    for (int c = 0; c < n; ++c)
+                    {
+                        auto sq = juce::Rectangle<float>(
+                            cell.getX() + cell.getWidth() * (float) c / (float) n,
+                            cell.getY() + cell.getHeight() * (float) r / (float) n,
+                            cell.getWidth() / (float) n,
+                            cell.getHeight() / (float) n).reduced(1.0f);
+                        fillQuad(g, sq.getX(), sq.getY(), sq.getRight(), sq.getY(),
+                                 sq.getCentreX(), sq.getCentreY(),
+                                 sq.getCentreX(), sq.getCentreY(),
+                                 juce::Colour(0xff4a5058));
+                        fillQuad(g, sq.getX(), sq.getBottom(), sq.getRight(),
+                                 sq.getBottom(), sq.getCentreX(), sq.getCentreY(),
+                                 sq.getCentreX(), sq.getCentreY(),
+                                 juce::Colour(0xff1e2126));
+                    }
+                break;
+            }
+            case 2: // Paneles de tela: framed fabric, muted colours
+            {
+                static const juce::uint32 colours[4] {
+                    0xff4f7d7a, 0xffb06a4a, 0xff8a8f98, 0xff5b6e8c };
+                auto col = juce::Colour(colours[index & 3]);
+                vGradient(g, cell, col.brighter(0.18f), col.darker(0.22f));
+                g.setColour(juce::Colours::white.withAlpha(0.10f));
+                for (float ly = cell.getY() + 5.0f; ly < cell.getBottom(); ly += 6.0f)
+                    g.drawLine(cell.getX() + 3.0f, ly, cell.getRight() - 3.0f, ly, 0.8f);
+                g.setColour(juce::Colour(0xff3a2e22));
+                g.drawRect(cell, 2.5f);
+                break;
+            }
+            case 3: // Difusores de madera: blocks of varying depth
+            {
+                g.setColour(juce::Colour(0xff6e4f30));
+                g.fillRect(cell);
+                const int n = 5;
+                for (int r = 0; r < n; ++r)
+                    for (int c = 0; c < n; ++c)
+                    {
+                        const int depth = (r * 7 + c * 3 + index) % 4;
+                        auto sq = juce::Rectangle<float>(
+                            cell.getX() + cell.getWidth() * (float) c / (float) n,
+                            cell.getY() + cell.getHeight() * (float) r / (float) n,
+                            cell.getWidth() / (float) n,
+                            cell.getHeight() / (float) n).reduced(1.0f);
+                        auto wood = juce::Colour(0xffa97c4f)
+                                        .brighter(0.10f * (float) depth)
+                                        .darker(0.06f * (float) (3 - depth));
+                        vGradient(g, sq, wood.brighter(0.15f), wood.darker(0.2f));
+                    }
+                break;
+            }
+            case 4: // Listones de madera over dark backing
+            {
+                g.setColour(juce::Colour(0xff2c2620));
+                g.fillRect(cell);
+                const float slatW = juce::jmax(5.0f, cell.getWidth() / 9.0f);
+                for (float sx = cell.getX() + 2.0f; sx < cell.getRight() - 3.0f;
+                     sx += slatW)
+                {
+                    auto slat = juce::Rectangle<float>(sx, cell.getY() + 2.0f,
+                                                       slatW * 0.62f,
+                                                       cell.getHeight() - 4.0f);
+                    juce::ColourGradient grad(juce::Colour(0xffc79a63),
+                                              slat.getX(), slat.getY(),
+                                              juce::Colour(0xff8a6238),
+                                              slat.getRight(), slat.getY(), false);
+                    g.setGradientFill(grad);
+                    g.fillRect(slat);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    void drawPanels(juce::Graphics& g, juce::Rectangle<float> area, float floorY)
+    {
+        const float w = area.getWidth(), h = area.getHeight();
+        const float x = area.getX(), y = area.getY();
+        // Seco is a treated dead room: foam everywhere by definition.
+        if (roomType == 0)
+        {
+            const int cols = 8, rows = 4;
+            for (int r = 0; r < rows; ++r)
+                for (int c = 0; c < cols; ++c)
+                    drawPanelCell(g, { x + w * 0.03f + w * 0.94f * (float) c / (float) cols,
+                                       y + h * 0.04f + (floorY - y - h * 0.08f)
+                                           * (float) r / (float) rows,
+                                       w * 0.94f / (float) cols - 4.0f,
+                                       (floorY - y - h * 0.08f) / (float) rows - 4.0f },
+                                  1, r * cols + c);
+        }
+        if (panelDesign == 0 || panelAmount <= 0.01f)
+            return;
+        const float amt = juce::jlimit(0.0f, 1.0f, panelAmount);
+
+        // Bass traps (design 5, and part of Mixto): corner columns.
+        if (panelDesign == 5 || panelDesign == 6)
+        {
+            const float trapW = w * (0.035f + 0.045f * amt);
+            for (int side = 0; side < 2; ++side)
+            {
+                const float tx = side == 0 ? x + w * 0.015f
+                                           : x + w * 0.985f - trapW;
+                auto trap = juce::Rectangle<float>(tx, y + h * 0.03f, trapW,
+                                                   floorY - y - h * 0.03f);
+                juce::ColourGradient grad(juce::Colour(0xff454b54), trap.getX(),
+                                          trap.getY(), juce::Colour(0xff22262c),
+                                          trap.getRight(), trap.getY(), false);
+                g.setGradientFill(grad);
+                g.fillRect(trap);
+                g.setColour(juce::Colours::black.withAlpha(0.35f));
+                for (float ly = trap.getY() + h * 0.12f; ly < trap.getBottom();
+                     ly += h * 0.12f)
+                    g.drawLine(trap.getX(), ly, trap.getRight(), ly, 1.4f);
+            }
+            if (panelDesign == 5)
+                return;
+        }
+
+        const int design = panelDesign == 6 ? -1 : panelDesign;
+        auto cellDesign = [design](int index)
+        {
+            if (design > 0) return design;
+            static const int mixed[3] { 1, 2, 3 };
+            return mixed[index % 3];
+        };
+        if (panelPlacement != 1) // back wall (trasera / todas)
+        {
+            const int cols = 2 + (int) std::round(amt * 5.0f);
+            const int rows = amt > 0.55f ? 2 : 1;
+            const float gridW = w * 0.62f, gridX = x + w * 0.19f;
+            const float cellW = gridW / (float) cols;
+            const float cellH = h * 0.20f;
+            for (int r = 0; r < rows; ++r)
+                for (int c = 0; c < cols; ++c)
+                    drawPanelCell(g, { gridX + cellW * (float) c + 3.0f,
+                                       y + h * 0.06f + (cellH + 8.0f) * (float) r,
+                                       cellW - 6.0f, cellH },
+                                  cellDesign(r * cols + c), r * cols + c);
+        }
+        if (panelPlacement != 0) // side walls (laterales / todas)
+        {
+            const int rows = 2 + (int) std::round(amt * 2.0f);
+            for (int side = 0; side < 2; ++side)
+            {
+                const float sx = side == 0 ? x + w * 0.012f : x + w * 0.918f;
+                for (int r = 0; r < rows; ++r)
+                    drawPanelCell(g, { sx, y + h * 0.08f
+                                           + h * 0.17f * (float) r,
+                                       w * 0.07f, h * 0.155f },
+                                  cellDesign(r + side * 3), r + side * 3);
+            }
+        }
+    }
+
+    void drawRug(juce::Graphics& g, juce::Rectangle<float> area, float floorY)
+    {
+        if (rugType == 0 || rugAmount <= 0.01f)
+            return;
+        const float w = area.getWidth(), h = area.getHeight();
+        const float cx = area.getX() + w * 0.54f;
+        const float backY = floorY + h * 0.015f;
+        const float frontY = area.getBottom() - h * 0.025f;
+        const float halfFront = w * juce::jlimit(0.20f, 0.50f,
+            (0.16f + rugLengthM * 0.055f) * (0.65f + 0.35f * rugAmount));
+        const float halfBack = halfFront * 0.70f;
+        const float edge = 2.0f + juce::jlimit(0.0f, 30.0f, rugThicknessMm) * 0.45f;
+
+        static const juce::uint32 baseColours[5] {
+            0xff000000, 0xffe8dcc4, 0xff9c4a38, 0xff5d7186, 0xff7a2436 };
+        static const juce::uint32 trimColours[5] {
+            0xff000000, 0xffb8a67e, 0xff6e3226, 0xff3e4f61, 0xffd9b36c };
+        const auto base = juce::Colour(baseColours[juce::jlimit(0, 4, rugType)]);
+        const auto trim = juce::Colour(trimColours[juce::jlimit(0, 4, rugType)]);
+
+        softShadow(g, { cx - halfFront, frontY - 6.0f, halfFront * 2.0f, 16.0f },
+                   0.16f);
+        // Thickness edge along the front and sides.
+        fillQuad(g, cx - halfFront, frontY, cx + halfFront, frontY,
+                 cx + halfFront, frontY + edge, cx - halfFront, frontY + edge,
+                 base.darker(0.45f));
+        juce::Path rug;
+        rug.addQuadrilateral(cx - halfBack, backY, cx + halfBack, backY,
+                             cx + halfFront, frontY, cx - halfFront, frontY);
+        juce::ColourGradient grad(base.brighter(0.12f), cx, backY,
+                                  base.darker(0.18f), cx, frontY, false);
+        g.setGradientFill(grad);
+        g.fillPath(rug);
+
+        g.saveState();
+        g.reduceClipRegion(rug, juce::AffineTransform());
+        if (rugType == 4) // Persa: border bands + diamond medallions
+        {
+            g.setColour(trim);
+            g.strokePath(rug, juce::PathStrokeType(5.0f));
+            juce::Path inner;
+            inner.addQuadrilateral(cx - halfBack * 0.82f, backY + h * 0.03f,
+                                   cx + halfBack * 0.82f, backY + h * 0.03f,
+                                   cx + halfFront * 0.86f, frontY - h * 0.03f,
+                                   cx - halfFront * 0.86f, frontY - h * 0.03f);
+            g.setColour(trim.withAlpha(0.8f));
+            g.strokePath(inner, juce::PathStrokeType(2.0f));
+            for (int i = -1; i <= 1; ++i)
+            {
+                const float dx = cx + (float) i * halfFront * 0.45f;
+                const float dy = (backY + frontY) * 0.5f;
+                const float r = h * 0.055f;
+                fillQuad(g, dx, dy - r, dx + r * 0.7f, dy, dx, dy + r,
+                         dx - r * 0.7f, dy, trim.withAlpha(0.85f));
+            }
+        }
+        else if (rugType == 3) // Sintetico: geometric stripes
+        {
+            g.setColour(trim.withAlpha(0.75f));
+            for (int i = -3; i <= 3; ++i)
+            {
+                const float lx = cx + (float) i * halfFront * 0.28f;
+                g.drawLine(lx * 0.96f + cx * 0.04f, backY, lx, frontY, 3.0f);
+            }
+        }
+        else // Algodon / Lana: woven rows
+        {
+            g.setColour(trim.withAlpha(0.45f));
+            for (float ly = backY + 6.0f; ly < frontY; ly += 7.0f)
+                g.drawLine(cx - halfFront, ly, cx + halfFront, ly, 1.2f);
+            if (rugType == 2)
+            {
+                g.setColour(trim.withAlpha(0.8f));
+                g.strokePath(rug, juce::PathStrokeType(4.0f));
+            }
+        }
+        g.restoreState();
+    }
+
+    void drawWindow(juce::Graphics& g, juce::Rectangle<float> win, bool curtains)
+    {
+        softShadow(g, win.withY(win.getBottom() - 4.0f).withHeight(10.0f), 0.14f);
+        juce::ColourGradient sky(juce::Colour(0xfffff3d6), win.getX(), win.getY(),
+                                 juce::Colour(0xffbfe3f5), win.getX(),
+                                 win.getBottom(), false);
+        g.setGradientFill(sky);
+        g.fillRect(win);
+        g.setColour(juce::Colour(0xff8a6a48));
+        g.drawRect(win, 5.0f);
+        g.drawLine(win.getCentreX(), win.getY(), win.getCentreX(),
+                   win.getBottom(), 3.5f);
+        g.drawLine(win.getX(), win.getCentreY(), win.getRight(),
+                   win.getCentreY(), 3.5f);
+        g.setColour(juce::Colours::white.withAlpha(0.35f));
+        fillQuad(g, win.getX() + win.getWidth() * 0.12f, win.getBottom(),
+                 win.getX() + win.getWidth() * 0.38f, win.getY(),
+                 win.getX() + win.getWidth() * 0.52f, win.getY(),
+                 win.getX() + win.getWidth() * 0.26f, win.getBottom(),
+                 juce::Colours::white.withAlpha(0.30f));
+        if (curtains)
+        {
+            for (int side = 0; side < 2; ++side)
+            {
+                const float cw = win.getWidth() * 0.20f;
+                const float cx0 = side == 0 ? win.getX() - cw * 0.35f
+                                            : win.getRight() - cw * 0.65f;
+                for (int fold = 0; fold < 5; ++fold)
+                {
+                    const float fx = cx0 + cw * (float) fold / 5.0f;
+                    auto foldRect = juce::Rectangle<float>(
+                        fx, win.getY() - 6.0f, cw / 5.0f + 2.0f,
+                        win.getHeight() + 22.0f);
+                    vGradient(g, foldRect,
+                              (fold % 2 ? juce::Colour(0xffd9c3a3)
+                                        : juce::Colour(0xffc2a67f)),
+                              juce::Colour(0xff9a7f5c));
+                }
+            }
+            g.setColour(juce::Colour(0xff6e5638));
+            g.fillRect(win.getX() - win.getWidth() * 0.10f, win.getY() - 10.0f,
+                       win.getWidth() * 1.20f, 5.0f);
+        }
+    }
+
+    void drawRoomFeatures(juce::Graphics& g, juce::Rectangle<float> area,
+                          float floorY, juce::Colour accent)
+    {
+        const float w = area.getWidth(), h = area.getHeight();
+        const float x = area.getX(), y = area.getY();
+        switch (roomType)
+        {
+            case 1: // Cuarto pequeno: bed, small window, poster
+            {
+                drawWindow(g, { x + w * 0.80f, y + h * 0.10f, w * 0.14f, h * 0.30f },
+                           true);
+                auto bed = juce::Rectangle<float>(x + w * 0.015f, floorY - h * 0.13f,
+                                                  w * 0.24f, h * 0.13f);
+                softShadow(g, bed.withY(bed.getBottom() - 5.0f).withHeight(10.0f), 0.15f);
+                vGradient(g, bed, juce::Colour(0xff7d9bbd), juce::Colour(0xff55708f));
+                g.setColour(juce::Colours::white);
+                g.fillRoundedRectangle(bed.getX() + 6.0f, bed.getY() + 5.0f,
+                                       bed.getWidth() * 0.30f, bed.getHeight() * 0.42f,
+                                       5.0f);
+                g.setColour(juce::Colour(0xff8a6a48));
+                g.fillRect(bed.getX(), bed.getY() - h * 0.07f, 8.0f, h * 0.20f);
+                auto poster = juce::Rectangle<float>(x + w * 0.05f, y + h * 0.10f,
+                                                     w * 0.11f, h * 0.22f);
+                vGradient(g, poster, accent.withAlpha(0.75f),
+                          accent.darker(0.4f).withAlpha(0.85f));
+                g.setColour(juce::Colours::white);
+                g.drawRect(poster, 3.0f);
+                break;
+            }
+            case 2: // Estudio: desk by curtained window, warm daylight
+            {
+                auto win = juce::Rectangle<float>(x + w * 0.045f, y + h * 0.06f,
+                                                  w * 0.27f, h * 0.40f);
+                // Warm daylight spilling onto the floor.
+                fillQuad(g, win.getX(), win.getBottom(), win.getRight(),
+                         win.getBottom(), x + w * 0.62f, y + h * 0.98f,
+                         x + w * 0.10f, y + h * 0.98f,
+                         juce::Colour(0xffffdf9e).withAlpha(0.20f));
+                drawWindow(g, win, true);
+                // Desk.
+                const float deskY = y + h * 0.545f;
+                auto deskTop = juce::Rectangle<float>(x + w * 0.02f, deskY,
+                                                      w * 0.34f, h * 0.022f);
+                softShadow(g, { deskTop.getX(), floorY - 4.0f,
+                                deskTop.getWidth(), 12.0f }, 0.16f);
+                g.setColour(juce::Colour(0xff5d4630));
+                g.fillRect(deskTop.getX() + 8.0f, deskY, 7.0f, floorY - deskY);
+                g.fillRect(deskTop.getRight() - 15.0f, deskY, 7.0f, floorY - deskY);
+                juce::ColourGradient wood(juce::Colour(0xffa97c4f), deskTop.getX(),
+                                          deskY, juce::Colour(0xff7d5732),
+                                          deskTop.getX(), deskTop.getBottom(), false);
+                g.setGradientFill(wood);
+                g.fillRect(deskTop);
+                // Laptop on the desk.
+                auto screen = juce::Rectangle<float>(x + w * 0.075f,
+                                                     deskY - h * 0.145f,
+                                                     w * 0.115f, h * 0.135f);
+                g.setColour(juce::Colour(0xff22262c));
+                g.fillRoundedRectangle(screen, 4.0f);
+                vGradient(g, screen.reduced(4.0f), juce::Colour(0xff3d6e8f),
+                          juce::Colour(0xff1d3247));
+                g.setColour(accent.withAlpha(0.9f));
+                for (int i = 0; i < 5; ++i)
+                    g.fillRect(screen.getX() + 8.0f,
+                               screen.getY() + 10.0f + (float) i * h * 0.022f,
+                               screen.getWidth() * (0.35f + 0.11f * (float) (i % 3)),
+                               4.0f);
+                fillQuad(g, screen.getX() - 4.0f, deskY,
+                         screen.getRight() + 10.0f, deskY,
+                         screen.getRight() + 16.0f, deskY + h * 0.016f,
+                         screen.getX() - 8.0f, deskY + h * 0.016f,
+                         juce::Colour(0xff3a3f45));
+                // Headphones resting on the desk.
+                const float hx = x + w * 0.235f, hy = deskY - h * 0.012f;
+                g.setColour(juce::Colour(0xff22262c));
+                juce::Path band;
+                band.addCentredArc(hx, hy, w * 0.030f, h * 0.055f, 0.0f,
+                                   -juce::MathConstants<float>::halfPi - 0.5f,
+                                   juce::MathConstants<float>::halfPi + 0.5f, true);
+                g.strokePath(band, juce::PathStrokeType(5.0f));
+                g.fillRoundedRectangle(hx - w * 0.038f, hy - h * 0.010f,
+                                       w * 0.018f, h * 0.045f, 5.0f);
+                g.fillRoundedRectangle(hx + w * 0.020f, hy - h * 0.010f,
+                                       w * 0.018f, h * 0.045f, 5.0f);
+                // MIDI keyboard with coloured pads, front of the desk.
+                auto keys = juce::Rectangle<float>(x + w * 0.045f, deskY + h * 0.030f,
+                                                   w * 0.30f, h * 0.075f);
+                softShadow(g, keys.withY(keys.getBottom() - 3.0f).withHeight(8.0f),
+                           0.14f);
+                g.setColour(juce::Colour(0xff2b2f35));
+                g.fillRoundedRectangle(keys, 5.0f);
+                static const juce::uint32 padColours[8] {
+                    0xffe04f4f, 0xffe07b1e, 0xfff2c94c, 0xff2e9e5b,
+                    0xff00a8b8, 0xff1e7fe0, 0xff7b4fd0, 0xffe04f9a };
+                for (int i = 0; i < 8; ++i)
+                {
+                    g.setColour(juce::Colour(padColours[i]));
+                    g.fillRoundedRectangle(
+                        keys.getX() + 8.0f + (float) i * keys.getWidth() * 0.055f,
+                        keys.getY() + 5.0f, keys.getWidth() * 0.045f,
+                        keys.getHeight() * 0.34f, 2.5f);
+                }
+                const float keyY = keys.getY() + keys.getHeight() * 0.48f;
+                const int whiteKeys = 18;
+                for (int i = 0; i < whiteKeys; ++i)
+                {
+                    g.setColour(juce::Colours::white);
+                    g.fillRect(keys.getX() + 6.0f
+                                   + (keys.getWidth() - 12.0f) * (float) i
+                                         / (float) whiteKeys,
+                               keyY, (keys.getWidth() - 12.0f) / (float) whiteKeys - 1.0f,
+                               keys.getHeight() * 0.44f);
+                }
+                g.setColour(juce::Colour(0xff16181c));
+                for (int i = 0; i < whiteKeys - 1; ++i)
+                    if (i % 7 != 2 && i % 7 != 6)
+                        g.fillRect(keys.getX() + 6.0f
+                                       + (keys.getWidth() - 12.0f)
+                                             * ((float) i + 0.68f) / (float) whiteKeys,
+                                   keyY, 5.0f, keys.getHeight() * 0.27f);
+                break;
+            }
+            case 3: // Sala grande: tall windows, beams, high ceiling
+            {
+                for (int i = 0; i < 3; ++i)
+                    drawWindow(g, { x + w * (0.08f + 0.32f * (float) i),
+                                    y + h * 0.07f, w * 0.20f, h * 0.42f }, false);
+                g.setColour(juce::Colour(0xff6e4f30));
+                for (int i = 0; i < 4; ++i)
+                    g.fillRect(x, y + h * (0.02f + 0.045f * (float) i), w, 5.0f);
+                break;
+            }
+            case 4: // Bodega/Garage: segmented door, boxes, beam
+            {
+                auto door = juce::Rectangle<float>(x + w * 0.66f, y + h * 0.08f,
+                                                   w * 0.30f, floorY - y - h * 0.08f);
+                vGradient(g, door, juce::Colour(0xffb9bec2), juce::Colour(0xff878d92));
+                g.setColour(juce::Colours::black.withAlpha(0.30f));
+                for (int i = 1; i < 6; ++i)
+                    g.drawLine(door.getX(), door.getY() + door.getHeight()
+                                                * (float) i / 6.0f,
+                               door.getRight(), door.getY() + door.getHeight()
+                                                     * (float) i / 6.0f, 2.0f);
+                g.drawRect(door, 3.0f);
+                g.setColour(juce::Colour(0xff4a4f54));
+                g.fillRect(x, y + h * 0.03f, w, h * 0.035f);
+                for (int i = 0; i < 4; ++i)
+                {
+                    auto box = juce::Rectangle<float>(
+                        x + w * (0.02f + 0.085f * (float) (i % 2)),
+                        floorY - h * (0.11f + 0.105f * (float) (i / 2)),
+                        w * 0.085f, h * 0.105f);
+                    vGradient(g, box, juce::Colour(0xffc2a173),
+                              juce::Colour(0xff9a7a50));
+                    g.setColour(juce::Colours::black.withAlpha(0.25f));
+                    g.drawRect(box, 1.5f);
+                    g.drawLine(box.getCentreX(), box.getY(), box.getCentreX(),
+                               box.getBottom(), 1.2f);
+                }
+                break;
+            }
+            case 5: // Iglesia/Catedral: arched stained windows, pews hint
+            {
+                static const juce::uint32 glass[4] {
+                    0xff7b4fd0, 0xff1e7fe0, 0xffe0a81e, 0xffc23b4e };
+                for (int i = 0; i < 3; ++i)
+                {
+                    auto win = juce::Rectangle<float>(x + w * (0.14f + 0.28f * (float) i),
+                                                      y + h * 0.08f, w * 0.13f,
+                                                      h * 0.52f);
+                    juce::Path arch;
+                    arch.startNewSubPath(win.getX(), win.getBottom());
+                    arch.lineTo(win.getX(), win.getY() + win.getWidth() * 0.5f);
+                    arch.addCentredArc(win.getCentreX(),
+                                       win.getY() + win.getWidth() * 0.5f,
+                                       win.getWidth() * 0.5f, win.getWidth() * 0.5f,
+                                       0.0f, -juce::MathConstants<float>::halfPi,
+                                       juce::MathConstants<float>::halfPi);
+                    arch.lineTo(win.getRight(), win.getBottom());
+                    arch.closeSubPath();
+                    g.saveState();
+                    g.reduceClipRegion(arch, juce::AffineTransform());
+                    for (int r = 0; r < 6; ++r)
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            g.setColour(juce::Colour(glass[(r + c + i) & 3])
+                                            .withAlpha(0.82f));
+                            g.fillRect(win.getX() + win.getWidth() * (float) c / 3.0f,
+                                       win.getY() + win.getHeight() * (float) r / 6.0f,
+                                       win.getWidth() / 3.0f,
+                                       win.getHeight() / 6.0f);
+                        }
+                    g.restoreState();
+                    g.setColour(juce::Colour(0xff3f3a32));
+                    g.strokePath(arch, juce::PathStrokeType(4.0f));
+                }
+                for (int side = 0; side < 2; ++side)
+                    for (int row = 0; row < 2; ++row)
+                    {
+                        auto pew = juce::Rectangle<float>(
+                            side == 0 ? x + w * 0.01f : x + w * 0.83f,
+                            floorY + h * (0.05f + 0.09f * (float) row),
+                            w * 0.16f, h * 0.045f);
+                        vGradient(g, pew, juce::Colour(0xff7d5732),
+                                  juce::Colour(0xff54391e));
+                    }
+                break;
+            }
+            case 6: // Bano: mirror, sink hint, small window
+            {
+                drawWindow(g, { x + w * 0.84f, y + h * 0.08f, w * 0.11f, h * 0.24f },
+                           false);
+                auto mirror = juce::Rectangle<float>(x + w * 0.05f, y + h * 0.10f,
+                                                     w * 0.15f, h * 0.34f);
+                juce::ColourGradient refl(juce::Colour(0xffeaf7fa), mirror.getX(),
+                                          mirror.getY(), juce::Colour(0xffa9cdd6),
+                                          mirror.getRight(), mirror.getBottom(), false);
+                g.setGradientFill(refl);
+                g.fillRoundedRectangle(mirror, 8.0f);
+                g.setColour(juce::Colour(0xff6fa8a3));
+                g.drawRoundedRectangle(mirror, 8.0f, 3.0f);
+                auto sink = juce::Rectangle<float>(x + w * 0.035f, floorY - h * 0.16f,
+                                                   w * 0.18f, h * 0.05f);
+                g.setColour(juce::Colours::white);
+                g.fillRoundedRectangle(sink, 8.0f);
+                g.fillRect(sink.getCentreX() - 7.0f, sink.getBottom(), 14.0f,
+                           h * 0.11f);
+                break;
+            }
+            case 7: // Exterior: trees at the sides
+            {
+                for (int side = 0; side < 2; ++side)
+                {
+                    const float tx = side == 0 ? x + w * 0.045f : x + w * 0.935f;
+                    g.setColour(juce::Colour(0xff5d4630));
+                    g.fillRect(tx - 5.0f, floorY - h * 0.28f, 10.0f, h * 0.30f);
+                    for (int i = 0; i < 5; ++i)
+                    {
+                        g.setColour(juce::Colour(0xff4e7a35)
+                                        .brighter(0.08f * (float) i));
+                        g.fillEllipse(tx - w * 0.055f + (float) (i % 2) * w * 0.03f,
+                                      floorY - h * (0.34f + 0.07f * (float) i),
+                                      w * 0.11f, h * 0.16f);
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    void drawRealisticDrum(juce::Graphics& g, int drum, juce::Colour accent)
+    {
+        const auto& info = drumInfos[(size_t) drum];
+        const float flashAmount = flashAmounts[(size_t) drum];
+        auto b = drumBounds(drum);
+        if (flashAmount > 0.0f)
+        {
+            g.setColour(accent.withAlpha(0.30f * flashAmount));
+            g.fillEllipse(b.expanded(14.0f * flashAmount, 10.0f * flashAmount));
+            b = b.expanded(3.0f * flashAmount);
+        }
+        static const juce::uint32 shellColours[8] {
+            0xff8c3b2e, 0xff26262b, 0xffc8a86a, 0xff3f6e6a,
+            0xff3a2e5c, 0xff1c1c20, 0xff2456a8, 0xffb08a4a };
+        const auto shell = juce::Colour(shellColours[juce::jlimit(0, 7, kitVisual)]);
+
+        if (info.isCymbal)
+        {
+            softShadow(g, { b.getX() + b.getWidth() * 0.15f, b.getBottom() + 8.0f,
+                            b.getWidth() * 0.7f, 10.0f }, 0.12f);
+            auto cymbal = kitVisual == 7 ? juce::Colour(0xffa8894f)
+                                         : juce::Colour(0xffd9a83c);
+            juce::ColourGradient grad(cymbal.brighter(0.45f), b.getX(), b.getY(),
+                                      cymbal.darker(0.35f), b.getRight(),
+                                      b.getBottom(), false);
+            grad.addColour(0.5, cymbal.brighter(0.15f));
+            g.setGradientFill(grad);
+            g.fillEllipse(b);
+            g.setColour(cymbal.darker(0.45f).withAlpha(0.55f));
+            for (float t = 0.18f; t < 0.85f; t += 0.16f)
+                g.drawEllipse(b.reduced(b.getWidth() * t * 0.5f,
+                                        b.getHeight() * t * 0.5f), 0.9f);
+            auto bell = b.reduced(b.getWidth() * 0.38f, b.getHeight() * 0.30f);
+            juce::ColourGradient bellGrad(cymbal.brighter(0.6f), bell.getX(),
+                                          bell.getY(), cymbal.darker(0.25f),
+                                          bell.getRight(), bell.getBottom(), false);
+            g.setGradientFill(bellGrad);
+            g.fillEllipse(bell);
+            g.setColour(juce::Colour(0xff3a3f45));
+            g.fillEllipse(b.getCentreX() - 3.5f, b.getCentreY() - 3.5f, 7.0f, 7.0f);
+        }
+        else
+        {
+            // Shell depth behind/below the head, then the head itself.
+            const float depth = drum == 0 ? b.getHeight() * 0.10f
+                                          : b.getHeight() * 0.16f;
+            softShadow(g, { b.getX() + b.getWidth() * 0.10f,
+                            b.getBottom() + depth * 0.4f,
+                            b.getWidth() * 0.8f, 12.0f }, 0.15f);
+            juce::ColourGradient shellGrad(shell.brighter(0.35f), b.getX(), b.getY(),
+                                           shell.darker(0.45f), b.getRight(),
+                                           b.getBottom(), false);
+            g.setGradientFill(shellGrad);
+            g.fillRect(b.getX(), b.getCentreY(), b.getWidth(), depth);
+            g.fillEllipse(b.translated(0.0f, depth));
+            // Lugs around the shell.
+            g.setColour(juce::Colour(0xffc9ccd1));
+            for (int i = 0; i < 8; ++i)
+            {
+                const float ang = juce::MathConstants<float>::twoPi
+                                  * (float) i / 8.0f + 0.2f;
+                const float lx = b.getCentreX() + std::cos(ang) * b.getWidth() * 0.47f;
+                const float ly = b.getCentreY() + std::sin(ang) * b.getHeight() * 0.47f
+                                 + depth * 0.5f;
+                g.fillRoundedRectangle(lx - 3.0f, ly - 5.0f, 6.0f, 10.0f, 2.0f);
+            }
+            juce::ColourGradient head(juce::Colour(0xfffdf8ec),
+                                      b.getCentreX() - b.getWidth() * 0.25f,
+                                      b.getCentreY() - b.getHeight() * 0.25f,
+                                      juce::Colour(0xffd9cdb4), b.getRight(),
+                                      b.getBottom(), true);
+            g.setGradientFill(head);
+            g.fillEllipse(b);
+            g.setColour(juce::Colour(0xff9aa0a6));
+            g.drawEllipse(b, 3.0f);
+            g.setColour(juce::Colours::black.withAlpha(0.10f));
+            g.drawEllipse(b.reduced(b.getWidth() * 0.07f, b.getHeight() * 0.07f),
+                          1.2f);
+            if (drum == 0) // kick port hole
+            {
+                const float r = b.getWidth() * 0.085f;
+                const float px = b.getRight() - b.getWidth() * 0.28f;
+                const float py = b.getBottom() - b.getHeight() * 0.28f;
+                g.setColour(juce::Colour(0xff14161a));
+                g.fillEllipse(px - r, py - r, r * 2.0f, r * 2.0f);
+                g.setColour(juce::Colour(0xffc9ccd1));
+                g.drawEllipse(px - r, py - r, r * 2.0f, r * 2.0f, 2.0f);
+            }
+            if (kitVisual >= 4 && kitVisual <= 6) // electronic ring light
+            {
+                g.setColour(accent.withAlpha(0.85f));
+                g.drawEllipse(b.reduced(5.0f), 2.2f);
+            }
+        }
+        // Label pill for readability over the scene.
+        const juce::String text = juce::String(info.name) + "  "
+                                  + midiNoteName(info.midiNote);
+        g.setFont(juce::Font(11.5f, juce::Font::bold));
+        const float tw = (float) g.getCurrentFont().getStringWidth(text) + 14.0f;
+        auto pill = juce::Rectangle<float>(b.getCentreX() - tw * 0.5f,
+                                           b.getBottom() + 4.0f, tw, 17.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.fillRoundedRectangle(pill, 8.5f);
+        g.setColour(juce::Colours::white);
+        g.drawText(text, pill, juce::Justification::centred);
+    }
+
+    void paintRealistic(juce::Graphics& g, juce::Colour accent)
+    {
+        const auto area = getLocalBounds().toFloat();
+        const float floorY = floorYFor(area);
+        drawWallAndFloor(g, area, floorY);
+        drawPanels(g, area, floorY);
+        drawRoomFeatures(g, area, floorY, accent);
+        drawRug(g, area, floorY);
+
+        // Kit shadow, then stands, then drums back-to-front.
+        softShadow(g, { area.getX() + area.getWidth() * 0.18f, floorY + 6.0f,
+                        area.getWidth() * 0.68f, area.getHeight() * 0.16f }, 0.14f);
+        for (int drum : { 7, 3, 2, 8, 1 })
+        {
+            const auto b = drumBounds(drum);
+            const float topY = drum == 1 ? b.getBottom() : b.getCentreY();
+            g.setColour(juce::Colour(0xff2e3238));
+            g.drawLine(b.getCentreX(), topY, b.getCentreX(), floorY + 14.0f, 3.2f);
+            g.setColour(juce::Colour(0xffc9ccd1).withAlpha(0.8f));
+            g.drawLine(b.getCentreX() - 1.2f, topY, b.getCentreX() - 1.2f,
+                       floorY + 14.0f, 1.0f);
+            g.setColour(juce::Colour(0xff2e3238));
+            g.drawLine(b.getCentreX(), floorY + 14.0f, b.getCentreX() - 20.0f,
+                       floorY + 24.0f, 2.6f);
+            g.drawLine(b.getCentreX(), floorY + 14.0f, b.getCentreX() + 20.0f,
+                       floorY + 24.0f, 2.6f);
+            g.drawLine(b.getCentreX(), floorY + 14.0f, b.getCentreX(),
+                       floorY + 26.0f, 2.6f);
+        }
+        const auto kick = drumBounds(0);
+        g.setColour(juce::Colour(0xff2e3238));
+        g.drawLine(kick.getCentreX(), kick.getY(), drumBounds(6).getCentreX(),
+                   drumBounds(6).getBottom(), 3.0f);
+        g.drawLine(kick.getCentreX(), kick.getY(), drumBounds(5).getCentreX(),
+                   drumBounds(5).getBottom(), 3.0f);
+        for (int drum : { 7, 3, 8, 2, 6, 5, 4, 1, 0 })
+            drawRealisticDrum(g, drum, accent);
+
+        // Kit + room name pill.
+        const juce::String text = "Kit: " + kitName + "   |   "
+                                  + roomTypeName(roomType);
+        g.setFont(juce::Font(14.0f, juce::Font::bold));
+        const float tw = (float) g.getCurrentFont().getStringWidth(text) + 22.0f;
+        auto pill = juce::Rectangle<float>(area.getX() + 12.0f, area.getY() + 8.0f,
+                                           tw, 26.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.fillRoundedRectangle(pill, 13.0f);
+        g.setColour(juce::Colours::white);
+        g.drawText(text, pill, juce::Justification::centred);
+    }
+
     std::array<float, numDrums> flashAmounts {};
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StudioKit)
 };
@@ -2191,7 +3201,7 @@ class DrumsEditor : public jzare::EditorBase
 public:
     explicit DrumsEditor(DrumsProcessor& p)
         : jzare::EditorBase(p, "JZARE DRUMS",
-                            "Synthesized drum kit  |  Jzare Pack 1.4.0"),
+                            "Synthesized drum kit  |  Jzare Pack 1.5.0"),
           drums(p)
     {
         // MIDI channel selector + activity light in the header.
@@ -2351,10 +3361,24 @@ public:
         sizeKnob.init(*this, drums.parameters, "roomSize", "Size", 0);
         acousticKnob.init(*this, drums.parameters, "roomAcoustic",
                           juce::String::fromUTF8("Ac\xc3\xbastica"), 0);
-        rugKnob.init(*this, drums.parameters, "roomRug", "Tapete", 0);
+        rugKnob.init(*this, drums.parameters, "roomRug", "Cobertura", 0);
         decayKnob.init(*this, drums.parameters, "roomDecay", "Decay", 0);
         earlyKnob.init(*this, drums.parameters, "roomEarly",
                        "Reflexiones", 0);
+        // Rug material / thickness / length + acoustic panels (1.5.0).
+        rugCombo.init(*this, drums.parameters, "rugType", "Tapete",
+                      rugTypeNames());
+        rugThicknessKnob.init(*this, drums.parameters, "rugThickness",
+                              "Grosor (mm)", 1);
+        rugLengthKnob.init(*this, drums.parameters, "rugLength",
+                           "Largo (m)", 1);
+        panelCombo.init(*this, drums.parameters, "panelDesign", "Paneles",
+                        panelDesignNames());
+        panelAmountKnob.init(*this, drums.parameters, "panelAmount",
+                             "Cantidad", 0);
+        panelPlacementCombo.init(
+            *this, drums.parameters, "panelPlacement",
+            juce::String::fromUTF8("Ubicaci\xc3\xb3" "n"), panelPlacementNames());
 
         // ---- Modo Principiante: big simple controls + one-click beats.
         // Everything maps to the real parameters, so switching modes
@@ -2395,13 +3419,14 @@ public:
 
         selectDrum(0);
         setView(0);
-        initSize(1280, 800);
+        syncStudioRoom();
+        initSize(1280, 900);
         applyUiMode();
+        applyUiStyle();
     }
 
-    void paint(juce::Graphics& g) override
+    void paintContent(juce::Graphics& g) override
     {
-        jzare::EditorBase::paint(g);
         drawPanel(g, mainPanel);
         drawPanel(g, roomPanel);
         drawPanel(g, controlsPanel);
@@ -2427,14 +3452,20 @@ public:
         repaint();
     }
 
-    void resized() override
+    void onUiStyleChanged(bool realistic) override
     {
-        jzare::EditorBase::resized();
+        studioKit.realistic = realistic;
+        studioKit.repaint();
+        repaint();
+    }
+
+    void layoutContent(int width, int height) override
+    {
 
         // Beginner panel covers the whole content area; its controls are
         // laid out relative to the panel, big and simple.
-        beginnerPanel.setBounds(16, 86, getWidth() - 32,
-                                getHeight() - 86 - 52);
+        beginnerPanel.setBounds(16, 86, width - 32,
+                                height - 86 - 52);
         {
             const int panelW = beginnerPanel.getWidth();
             const int knobW = 240, knobH = 230, knobGap = 24;
@@ -2468,8 +3499,8 @@ public:
         midiCombo.setBounds(586, 20, 122, 28);
         midiDotBounds = juce::Rectangle<int>(716, 27, 14, 14);
 
-        auto content = juce::Rectangle<int>(16, 86, getWidth() - 32,
-                                            getHeight() - 86 - 52);
+        auto content = juce::Rectangle<int>(16, 86, width - 32,
+                                            height - 86 - 52);
         auto tabBar = content.removeFromTop(40);
         for (int i = 0; i < 3; ++i)
         {
@@ -2570,17 +3601,28 @@ public:
         auto roomRow = [&room, knobGap, roomKnobW]
                        (jzare::Knob& leftKnob, jzare::Knob& rightKnob)
         {
-            auto row = room.removeFromTop(124);
+            auto row = room.removeFromTop(92);
             leftKnob.setBounds(row.removeFromLeft(roomKnobW));
             row.removeFromLeft(knobGap);
             rightKnob.setBounds(row);
-            room.removeFromTop(8);
+            room.removeFromTop(6);
         };
         roomRow(roomKnob, sizeKnob);
-        roomRow(acousticKnob, rugKnob);
-        roomRow(decayKnob, earlyKnob);
-        room.removeFromTop(6);
-        roomHintLabel.setBounds(room.removeFromTop(64));
+        roomRow(acousticKnob, earlyKnob);
+        roomRow(decayKnob, rugKnob);
+        rugCombo.setBounds(room.removeFromTop(46));
+        room.removeFromTop(4);
+        roomRow(rugThicknessKnob, rugLengthKnob);
+        panelCombo.setBounds(room.removeFromTop(46));
+        room.removeFromTop(4);
+        {
+            auto row = room.removeFromTop(92);
+            panelAmountKnob.setBounds(row.removeFromLeft(roomKnobW));
+            row.removeFromLeft(knobGap);
+            panelPlacementCombo.setBounds(row);
+            room.removeFromTop(6);
+        }
+        roomHintLabel.setBounds(room.removeFromTop(44));
     }
 
     void onTimerTick() override
@@ -2612,6 +3654,7 @@ public:
             beginnerPanel.repaint();
         }
 
+        syncStudioRoom();
         const int roomType = drums.currentRoomType();
         if (roomType != lastRoomTypeSeen)
         {
@@ -2676,6 +3719,41 @@ public:
     }
 
 private:
+    // Keep the Studio/room view in sync with room, rug and panel
+    // parameters (also when automated or restored by the host).
+    void syncStudioRoom()
+    {
+        const int roomType = drums.currentRoomType();
+        const int rugType = juce::jlimit(
+            0, numRugTypes - 1, static_cast<int>(drums.paramValue("rugType")));
+        const int panelDesign = juce::jlimit(
+            0, numPanelDesigns - 1,
+            static_cast<int>(drums.paramValue("panelDesign")));
+        const int placement = juce::jlimit(
+            0, 2, static_cast<int>(drums.paramValue("panelPlacement")));
+        const float thick = drums.paramValue("rugThickness");
+        const float length = drums.paramValue("rugLength");
+        const float rugAmt = drums.paramValue("roomRug") / 100.0f;
+        const float panelAmt = drums.paramValue("panelAmount") / 100.0f;
+        if (studioKit.roomType == roomType && studioKit.rugType == rugType
+            && studioKit.panelDesign == panelDesign
+            && studioKit.panelPlacement == placement
+            && std::abs(studioKit.rugThicknessMm - thick) < 0.01f
+            && std::abs(studioKit.rugLengthM - length) < 0.01f
+            && std::abs(studioKit.rugAmount - rugAmt) < 0.005f
+            && std::abs(studioKit.panelAmount - panelAmt) < 0.005f)
+            return;
+        studioKit.roomType = roomType;
+        studioKit.rugType = rugType;
+        studioKit.panelDesign = panelDesign;
+        studioKit.panelPlacement = placement;
+        studioKit.rugThicknessMm = thick;
+        studioKit.rugLengthM = length;
+        studioKit.rugAmount = rugAmt;
+        studioKit.panelAmount = panelAmt;
+        studioKit.repaint();
+    }
+
     void setView(int newView)
     {
         view = juce::jlimit(0, 2, newView);
@@ -2805,9 +3883,9 @@ private:
     std::array<juce::uint32, numDrums> lastHitSeen {};
     jzare::Knob volumeKnob, tuneKnob, panKnob, masterKnob, swingKnob;
     jzare::Knob glueKnob, toneKnob;
-    jzare::Combo roomCombo;
+    jzare::Combo roomCombo, rugCombo, panelCombo, panelPlacementCombo;
     jzare::Knob roomKnob, sizeKnob, acousticKnob, rugKnob, decayKnob,
-        earlyKnob;
+        earlyKnob, rugThicknessKnob, rugLengthKnob, panelAmountKnob;
     juce::Label padsLabel, controlsLabel, selectedLabel, hintLabel, bpmLabel;
     juce::Label roomLabel, roomHintLabel;
     int lastRoomTypeSeen = -1;

@@ -660,6 +660,7 @@ private:
         layout.add(jzare::accentParameter());
         layout.add(jzare::powerParameter());
         layout.add(jzare::beginnerModeParameter());
+        layout.add(jzare::uiStyleParameter());
         return layout;
     }
 
@@ -841,7 +842,7 @@ class HarmonyEditor : public jzare::EditorBase
 public:
     explicit HarmonyEditor(HarmonyProcessor& processor)
         : jzare::EditorBase(processor, "JZARE HARMONY",
-                            "Harmonizer  |  Jzare Pack 1.4.0"),
+                            "Harmonizer  |  Jzare Pack 1.5.0"),
           harmonyProc(processor)
     {
         auto& apvts = harmonyProc.parameters;
@@ -970,6 +971,7 @@ public:
 
         initSize(1100, 580);
         applyUiMode();
+        applyUiStyle();
     }
 
     void onUiModeChanged(bool beginner) override
@@ -981,20 +983,55 @@ public:
         repaint();
     }
 
-    void paint(juce::Graphics& g) override
+    void onUiStyleChanged(bool) override
     {
-        jzare::EditorBase::paint(g);
+        // Knobs, combos and panels take the realistic look from the
+        // shared LookAndFeel / drawPanel; just repaint in the new style.
+        repaint();
+    }
+
+    void paintContent(juce::Graphics& g) override
+    {
         drawPanel(g, topPanel);
         for (const auto& panel : voicePanels)
             drawPanel(g, panel);
+        if (isRealisticStyle())
+        {
+            // Subtle hardware frame: bevelled edge plus corner screws.
+            const auto frame = [&g](juce::Rectangle<int> rect)
+            {
+                const auto b = rect.toFloat();
+                g.setColour(juce::Colour(0xffaeb6ba));
+                g.drawRoundedRectangle(b.reduced(0.7f), 16.0f, 1.4f);
+                g.setColour(juce::Colours::white.withAlpha(0.85f));
+                g.drawRoundedRectangle(b.reduced(2.3f), 14.0f, 1.0f);
+                g.setColour(juce::Colour(0xff8b959a));
+                for (const auto corner : { b.getTopLeft(), b.getTopRight(),
+                                           b.getBottomLeft(), b.getBottomRight() })
+                {
+                    const float cx = corner.x + (corner.x < b.getCentreX() ? 11.0f : -11.0f);
+                    const float cy = corner.y + (corner.y < b.getCentreY() ? 11.0f : -11.0f);
+                    g.fillEllipse(cx - 3.0f, cy - 3.0f, 6.0f, 6.0f);
+                    g.setColour(juce::Colour(0xff5f686d));
+                    g.drawLine(cx - 2.0f, cy, cx + 2.0f, cy, 1.0f);
+                    g.setColour(juce::Colour(0xff8b959a));
+                }
+            };
+            frame(topPanel);
+            for (const auto& panel : voicePanels)
+                frame(panel);
+        }
     }
 
-    void resized() override
+    void layoutContent(int width, int height) override
     {
-        jzare::EditorBase::resized();
+        // Floor at the 1100 x 580 design size so the scrolling content
+        // never shrinks the layout on a small laptop window.
+        width = juce::jmax(width, 1100);
+        height = juce::jmax(height, 580);
 
-        auto area = getLocalBounds().reduced(24, 0);
-        area = area.withTop(90).withBottom(getHeight() - 56);
+        auto area = juce::Rectangle<int>(0, 0, width, height).reduced(24, 0);
+        area = area.withTop(90).withBottom(height - 56);
 
         topPanel = area.removeFromTop(160);
         area.removeFromTop(14);
@@ -1040,8 +1077,8 @@ public:
 
         // Beginner panel covers exactly the content area (below the
         // header, above the footer); its children use panel coordinates.
-        auto content = getLocalBounds().reduced(24, 0);
-        content = content.withTop(90).withBottom(getHeight() - 56);
+        auto content = juce::Rectangle<int>(0, 0, width, height).reduced(24, 0);
+        content = content.withTop(90).withBottom(height - 56);
         beginnerPanel.setBounds(content);
 
         auto beginner = beginnerPanel.getLocalBounds().reduced(28, 0);

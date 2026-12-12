@@ -66,6 +66,23 @@ public:
         gainReductionDb.store(0.0f);
         inputLevelDb.store(-60.0f);
         outputLevelDb.store(-60.0f);
+
+        // Real-time waveform ring buffer: ~375 points/second regardless
+        // of sample rate (one point per ~128 samples at 48 kHz), so the
+        // 1024-point ring holds roughly 2.7 seconds of history.
+        waveSamplesPerPoint = juce::jmax(32, static_cast<int>(sr / 375.0));
+        waveAccumInPeak = 0.0f;
+        waveAccumOutPeak = 0.0f;
+        waveAccumGrDb = 0.0f;
+        waveAccumCount = 0;
+        for (int i = 0; i < waveCapacity; ++i)
+        {
+            waveInputPeak[static_cast<size_t>(i)].store(0.0f);
+            waveOutputPeak[static_cast<size_t>(i)].store(0.0f);
+            waveGainReductionDb[static_cast<size_t>(i)].store(0.0f);
+            waveThresholdDb[static_cast<size_t>(i)].store(-18.0f);
+        }
+        waveWriteIndex.store(0u);
     }
 
     void processBlock(juce::AudioBuffer<float>& buffer,
@@ -243,6 +260,35 @@ public:
                                          juce::jmax(std::abs(outL), std::abs(outR)));
             blockMinGainReductionDb = juce::jmin(blockMinGainReductionDb,
                                                  juce::jmin(finalGrL, finalGrR));
+
+            // Waveform history: input peak BEFORE compression, output
+            // peak AFTER makeup/mix, deepest GR of the interval. When
+            // powered off this is live pass-through (in == out, GR 0).
+            // No allocations or locks: plain accumulators plus atomic
+            // stores into the fixed ring every waveSamplesPerPoint.
+            waveAccumInPeak = juce::jmax(waveAccumInPeak,
+                                         juce::jmax(std::abs(inL), std::abs(inR)));
+            waveAccumOutPeak = juce::jmax(waveAccumOutPeak,
+                                          juce::jmax(std::abs(outL), std::abs(outR)));
+            if (powered)
+                waveAccumGrDb = juce::jmin(waveAccumGrDb,
+                                           juce::jmin(finalGrL, finalGrR));
+            if (++waveAccumCount >= waveSamplesPerPoint)
+            {
+                const unsigned int writePos =
+                    waveWriteIndex.load(std::memory_order_relaxed);
+                const auto slot = static_cast<size_t>(writePos % waveCapacity);
+                waveInputPeak[slot].store(waveAccumInPeak, std::memory_order_relaxed);
+                waveOutputPeak[slot].store(waveAccumOutPeak, std::memory_order_relaxed);
+                waveGainReductionDb[slot].store(powered ? waveAccumGrDb : 0.0f,
+                                                std::memory_order_relaxed);
+                waveThresholdDb[slot].store(thresholdDb, std::memory_order_relaxed);
+                waveWriteIndex.store(writePos + 1u, std::memory_order_release);
+                waveAccumInPeak = 0.0f;
+                waveAccumOutPeak = 0.0f;
+                waveAccumGrDb = 0.0f;
+                waveAccumCount = 0;
+            }
         }
 
         gainReductionDb.store(powered ? blockMinGainReductionDb : 0.0f);
@@ -254,6 +300,16 @@ public:
     std::atomic<float> gainReductionDb { 0.0f };  // negative or zero
     std::atomic<float> inputLevelDb { -60.0f };
     std::atomic<float> outputLevelDb { -60.0f };
+
+    // Real-time waveform history (lock-free ring, written by the audio
+    // thread, read by the editor timer/paint; every field is atomic so
+    // the snapshot never locks or races the audio thread).
+    static constexpr int waveCapacity = 1024;
+    std::array<std::atomic<float>, waveCapacity> waveInputPeak {};
+    std::array<std::atomic<float>, waveCapacity> waveOutputPeak {};
+    std::array<std::atomic<float>, waveCapacity> waveGainReductionDb {};
+    std::array<std::atomic<float>, waveCapacity> waveThresholdDb {};
+    std::atomic<unsigned int> waveWriteIndex { 0u }; // total points written (wraps safely)
 
 private:
     struct ChannelState
@@ -402,6 +458,7 @@ private:
                                          0.0f, 10.0f, 0.0f, 2.0f));
         layout.add(jzare::boolParameter("automakeup", "Auto Makeup", false));
         layout.add(jzare::beginnerModeParameter());
+        layout.add(jzare::uiStyleParameter());
         layout.add(jzare::powerParameter());
         layout.add(jzare::accentParameter());
         return layout;
@@ -456,6 +513,13 @@ private:
     int delayWritePos = 0;
     float smoothedDelaySamples = 0.0f;
 
+    // Waveform downsampling accumulators (audio thread only).
+    int waveSamplesPerPoint = 128;
+    int waveAccumCount = 0;
+    float waveAccumInPeak = 0.0f;
+    float waveAccumOutPeak = 0.0f;
+    float waveAccumGrDb = 0.0f;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CompProcessor)
 };
 
@@ -476,13 +540,16 @@ public:
                                                    radius * 2.0f, radius * 2.0f);
         const float alpha = slider.isEnabled() ? 1.0f : 0.45f;
 
-        // Soft drop shadow.
-        g.setColour(juce::Colour(0xff9db8bc).withAlpha(0.35f * alpha));
-        g.fillEllipse(bounds.translated(0.0f, 3.0f));
+        // Soft drop shadow (Realista only; Minimalista stays flat).
+        if (realistic)
+        {
+            g.setColour(juce::Colour(0xff9db8bc).withAlpha(0.35f * alpha));
+            g.fillEllipse(bounds.translated(0.0f, 3.0f));
+        }
 
-        // Knurled rim: short radial teeth around the cap.
+        // Knurled rim: short radial teeth around the cap (Realista only).
         g.setColour(juce::Colour(0xffc9d4d6).withAlpha(alpha));
-        for (int i = 0; i < 36; ++i)
+        for (int i = 0; realistic && i < 36; ++i)
         {
             const float angle = juce::MathConstants<float>::twoPi
                               * static_cast<float>(i) / 36.0f;
@@ -517,6 +584,7 @@ public:
     }
 
     juce::Colour accent { 0xff00a8b8 };
+    bool realistic = false; // Minimalista: flat cap, no shadow/knurling
 };
 
 //==============================================================================
@@ -1147,19 +1215,296 @@ private:
 };
 
 //==============================================================================
+// Real-time scrolling waveform: input peak history (light grey) with the
+// output peak history (accent) overlaid, the area between them tinted to
+// show what the compressor removed, a dashed Threshold line (both
+// polarities), a gain-reduction trace along the top and a dB grid.
+// Reads the processor's lock-free ring; repainted by the editor timer
+// at ~30 Hz in both Principiante and Avanzado modes.
+class WaveformView : public juce::Component
+{
+public:
+    WaveformView() = default;
+
+    void setSource(CompProcessor& processor) { comp = &processor; }
+
+    void setAccent(juce::Colour colour)
+    {
+        if (accent != colour)
+        {
+            accent = colour;
+            repaint();
+        }
+    }
+
+    void setRealistic(bool shouldBeRealistic)
+    {
+        if (realistic != shouldBeRealistic)
+        {
+            realistic = shouldBeRealistic;
+            repaint();
+        }
+    }
+
+    // Effective threshold in dB (modern Threshold, or the optical
+    // equivalent derived from Peak Reduction by the editor).
+    void setThresholdDb(float db) { thresholdDb = db; }
+
+    void paint(juce::Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat();
+
+        // Card: flat white in Minimalista, shaded hardware window in
+        // Realista.
+        if (realistic)
+        {
+            juce::ColourGradient card(juce::Colours::white, bounds.getCentreX(),
+                                      bounds.getY(),
+                                      juce::Colour(0xffe9f1f2), bounds.getCentreX(),
+                                      bounds.getBottom(), false);
+            g.setGradientFill(card);
+        }
+        else
+        {
+            g.setColour(juce::Colours::white);
+        }
+        g.fillRoundedRectangle(bounds, 10.0f);
+        g.setColour(accent.withAlpha(realistic ? 0.55f : 0.35f));
+        g.drawRoundedRectangle(bounds.reduced(0.6f), 10.0f, 1.1f);
+        if (realistic)
+        {
+            g.setColour(juce::Colour(0xffd7e2e3));
+            g.drawRoundedRectangle(bounds.reduced(4.0f), 7.0f, 1.0f);
+        }
+
+        // Title + legend.
+        g.setColour(juce::Colour(0xff2b3a3c));
+        g.setFont(juce::Font(11.5f, juce::Font::bold));
+        g.drawText("FORMA DE ONDA EN TIEMPO REAL",
+                   juce::Rectangle<float>(bounds.getX() + 12.0f, bounds.getY() + 3.0f,
+                                          260.0f, 16.0f),
+                   juce::Justification::centredLeft);
+        g.setFont(juce::Font(10.5f, juce::Font::bold));
+        float legendX = bounds.getRight() - 330.0f;
+        auto legend = [&g, &legendX, this](juce::Colour colour,
+                                           const juce::String& text)
+        {
+            g.setColour(colour);
+            g.fillRoundedRectangle(legendX, bounds.getY() + 7.0f, 14.0f, 8.0f, 2.0f);
+            g.setColour(juce::Colour(0xff5a6d70));
+            g.drawText(text,
+                       juce::Rectangle<float>(legendX + 18.0f, bounds.getY() + 3.0f,
+                                              76.0f, 16.0f),
+                       juce::Justification::centredLeft);
+            legendX += 96.0f;
+        };
+        legend(juce::Colour(0xffb9c8ca), "Entrada");
+        legend(accent, "Salida");
+        legend(juce::Colour(0xffff6b6b).withAlpha(0.55f),
+               juce::String::fromUTF8("Reducci\xc3\xb3" "n"));
+
+        // Plot area: dB labels on the left, GR band along the top.
+        auto plot = bounds.reduced(38.0f, 0.0f);
+        plot.removeFromTop(21.0f);
+        plot.removeFromBottom(6.0f);
+        plot.setX(bounds.getX() + 38.0f);
+        plot.setWidth(bounds.getWidth() - 38.0f - 10.0f);
+        const float grBandHeight = 15.0f;
+        auto waveArea = plot.withTrimmedTop(grBandHeight + 3.0f);
+        const float centreY = waveArea.getCentreY();
+        const float halfHeight = waveArea.getHeight() * 0.5f;
+
+        auto yForDb = [centreY, halfHeight](float db, float sign)
+        {
+            // 0 dB at the edge, -48 dB floor at the centre line.
+            const float norm = juce::jlimit(0.0f, 1.0f, (db + 48.0f) / 48.0f);
+            return centreY - sign * norm * halfHeight;
+        };
+        auto dbForPeak = [](float peak)
+        {
+            return 20.0f * std::log10(juce::jmax(1.0e-6f, peak));
+        };
+
+        // dB gridlines (both polarities) with labels on the left.
+        const float gridDb[] = { 0.0f, -6.0f, -12.0f, -24.0f };
+        g.setFont(juce::Font(9.5f));
+        for (float db : gridDb)
+        {
+            for (float sign : { 1.0f, -1.0f })
+            {
+                const float y = yForDb(db, sign);
+                g.setColour(juce::Colour(0xffd7e2e3).withAlpha(db == 0.0f ? 0.9f : 0.55f));
+                g.drawLine(plot.getX(), y, plot.getRight(), y, 1.0f);
+            }
+            g.setColour(juce::Colour(0xff8aa0a3));
+            g.drawText(juce::String(static_cast<int>(db)),
+                       juce::Rectangle<float>(bounds.getX() + 4.0f,
+                                              yForDb(db, 1.0f) - 7.0f, 30.0f, 14.0f),
+                       juce::Justification::centredRight);
+        }
+        g.setColour(juce::Colour(0xffb9c8ca));
+        g.drawLine(plot.getX(), centreY, plot.getRight(), centreY, 1.0f);
+
+        if (comp == nullptr)
+            return;
+
+        // Snapshot the ring (atomics only, never locks the audio thread).
+        const unsigned int writeIndex =
+            comp->waveWriteIndex.load(std::memory_order_acquire);
+        const int pointsToShow = juce::jmin(CompProcessor::waveCapacity,
+                                            juce::jmax(128, static_cast<int>(plot.getWidth())));
+        const int available = writeIndex < static_cast<unsigned int>(pointsToShow)
+                                  ? static_cast<int>(writeIndex) : pointsToShow;
+        if (available < 2)
+            return;
+        const float stepX = plot.getWidth() / static_cast<float>(pointsToShow - 1);
+        const float startX = plot.getRight()
+                           - stepX * static_cast<float>(available - 1);
+
+        auto pointAt = [this, writeIndex, available](int i, int which)
+        {
+            const unsigned int index = writeIndex
+                                     - static_cast<unsigned int>(available)
+                                     + static_cast<unsigned int>(i);
+            const auto slot = static_cast<size_t>(index % CompProcessor::waveCapacity);
+            if (which == 0)
+                return comp->waveInputPeak[slot].load(std::memory_order_relaxed);
+            if (which == 1)
+                return comp->waveOutputPeak[slot].load(std::memory_order_relaxed);
+            return comp->waveGainReductionDb[slot].load(std::memory_order_relaxed);
+        };
+
+        // Gain-reduction trace in the top band (0 dB at its top edge,
+        // -20 dB at its bottom), filled down from the top.
+        {
+            juce::Path grPath;
+            grPath.startNewSubPath(startX, plot.getY());
+            for (int i = 0; i < available; ++i)
+            {
+                const float gr = juce::jlimit(-20.0f, 0.0f, pointAt(i, 2));
+                const float y = plot.getY() + (-gr / 20.0f) * grBandHeight;
+                grPath.lineTo(startX + stepX * static_cast<float>(i), y);
+            }
+            grPath.lineTo(plot.getRight(), plot.getY());
+            grPath.closeSubPath();
+            g.setColour(juce::Colour(0xffff6b6b).withAlpha(0.30f));
+            g.fillPath(grPath);
+            g.setColour(juce::Colour(0xffff6b6b).withAlpha(0.8f));
+            g.strokePath(grPath, juce::PathStrokeType(1.0f));
+            g.setFont(juce::Font(9.5f, juce::Font::bold));
+            g.setColour(juce::Colour(0xffc94f4f));
+            g.drawText("GR", juce::Rectangle<float>(bounds.getX() + 4.0f,
+                                                    plot.getY() - 1.0f, 30.0f, 14.0f),
+                       juce::Justification::centredRight);
+        }
+
+        // Mirrored filled waveform path for one peak series.
+        auto waveformPath = [&](int which)
+        {
+            juce::Path path;
+            for (int i = 0; i < available; ++i)
+            {
+                const float x = startX + stepX * static_cast<float>(i);
+                const float y = yForDb(dbForPeak(pointAt(i, which)), 1.0f);
+                if (i == 0)
+                    path.startNewSubPath(x, y);
+                else
+                    path.lineTo(x, y);
+            }
+            for (int i = available - 1; i >= 0; --i)
+            {
+                const float x = startX + stepX * static_cast<float>(i);
+                path.lineTo(x, yForDb(dbForPeak(pointAt(i, which)), -1.0f));
+            }
+            path.closeSubPath();
+            return path;
+        };
+
+        // Input first (light grey), then the removed area between input
+        // and output peaks (upper and lower), then output on top.
+        g.setColour(juce::Colour(0xffb9c8ca).withAlpha(0.45f));
+        g.fillPath(waveformPath(0));
+
+        for (float sign : { 1.0f, -1.0f })
+        {
+            juce::Path removed;
+            for (int i = 0; i < available; ++i)
+            {
+                const float x = startX + stepX * static_cast<float>(i);
+                const float y = yForDb(dbForPeak(pointAt(i, 0)), sign);
+                if (i == 0)
+                    removed.startNewSubPath(x, y);
+                else
+                    removed.lineTo(x, y);
+            }
+            for (int i = available - 1; i >= 0; --i)
+            {
+                const float x = startX + stepX * static_cast<float>(i);
+                removed.lineTo(x, yForDb(dbForPeak(pointAt(i, 1)), sign));
+            }
+            removed.closeSubPath();
+            g.setColour(juce::Colour(0xffff6b6b).withAlpha(0.28f));
+            g.fillPath(removed);
+        }
+
+        const auto outputPath = waveformPath(1);
+        g.setColour(accent.withAlpha(0.55f));
+        g.fillPath(outputPath);
+        g.setColour(accent.withAlpha(0.9f));
+        g.strokePath(outputPath, juce::PathStrokeType(1.1f));
+
+        // Dashed Threshold lines (both polarities) with label + value.
+        const float thrDb = juce::jlimit(-48.0f, 6.0f, thresholdDb);
+        const float dashLengths[] = { 6.0f, 4.0f };
+        for (float sign : { 1.0f, -1.0f })
+        {
+            const float y = yForDb(thrDb, sign);
+            juce::Path line;
+            line.startNewSubPath(plot.getX(), y);
+            line.lineTo(plot.getRight(), y);
+            juce::Path dashed;
+            juce::PathStrokeType(1.3f).createDashedStroke(
+                dashed, line, dashLengths, 2);
+            g.setColour(juce::Colour(0xffc94f4f).withAlpha(0.85f));
+            g.fillPath(dashed);
+        }
+        g.setFont(juce::Font(10.0f, juce::Font::bold));
+        g.setColour(juce::Colour(0xffc94f4f));
+        g.drawText("Threshold " + juce::String(thresholdDb, 1) + " dB",
+                   juce::Rectangle<float>(plot.getRight() - 150.0f,
+                                          yForDb(thrDb, 1.0f) - 16.0f,
+                                          146.0f, 14.0f),
+                   juce::Justification::centredRight);
+    }
+
+private:
+    CompProcessor* comp = nullptr;
+    juce::Colour accent { 0xff00a8b8 };
+    float thresholdDb = -18.0f;
+    bool realistic = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WaveformView)
+};
+
+//==============================================================================
 class CompEditor : public jzare::EditorBase
 {
 public:
     explicit CompEditor(CompProcessor& processor)
         : jzare::EditorBase(processor, "JZARE COMP",
                             juce::String::fromUTF8(
-                                "Compresor \xc3\xb3ptico / moderno  |  Jzare Pack 1.4.0")),
+                                "Compresor \xc3\xb3ptico / moderno  |  Jzare Pack 1.5.0")),
           comp(processor)
     {
         knobLookAndFeel.accent = accent();
 
         addAndMakeVisible(vuMeter);
         addAndMakeVisible(levelBars);
+        // Advanced-mode waveform (the Principiante panel covers it and
+        // shows its own copy, so it is visible in both modes).
+        waveformView.setSource(comp);
+        waveformView.setAccent(accent());
+        addAndMakeVisible(waveformView);
 
         auto dbText = [](double v) { return juce::String(v, 1) + " dB"; };
         auto percentText = [](double v)
@@ -1225,8 +1570,9 @@ public:
         setupBeginnerPanel();
 
         syncFromParameters();
-        initSize(1060, 640);
+        initSize(1060, 740);
         applyUiMode();
+        applyUiStyle();
     }
 
     ~CompEditor() override
@@ -1249,19 +1595,24 @@ public:
         repaint();
     }
 
-    void paint(juce::Graphics& g) override
+    void onUiStyleChanged(bool realistic) override
     {
-        jzare::EditorBase::paint(g);
+        knobLookAndFeel.realistic = realistic;
+        waveformView.setRealistic(realistic);
+        beginnerWaveformView.setRealistic(realistic);
+        repaint();
+    }
+
+    void paintContent(juce::Graphics& g) override
+    {
         drawHardwarePanel(g);
     }
 
-    void resized() override
+    void layoutContent(int width, int height) override
     {
-        jzare::EditorBase::resized();
-
         // Content area: y = 86 .. height - 52. The hardware panel lives
         // inside it; the EditorBase header/footer stay untouched.
-        panel = { 16, 92, getWidth() - 32, getHeight() - 92 - 58 };
+        panel = { 16, 92, width - 32, height - 92 - 58 };
 
         // Left: metering section.
         vuMeter.setBounds(36, 130, 328, 200);
@@ -1291,6 +1642,10 @@ public:
         // Auto Makeup lives on the bottom plate, next to the lamps.
         autoMakeupToggle.setBounds(892, 462, 132, 110);
 
+        // Real-time waveform strip across the bottom of the panel,
+        // under the meters/knobs/lamps (design height 740).
+        waveformView.setBounds(panel.getX() + 20, 584, panel.getWidth() - 40, 82);
+
         // Principiante panel covers the same content area as the
         // hardware panel; header and footer stay visible.
         beginnerPanel.setBounds(panel);
@@ -1316,6 +1671,8 @@ public:
             presetHints[(size_t) i].setBounds(cellX(i), 412, cellW, 32);
         }
         beginnerNote.setBounds(margin, 452, innerW - margin * 2, 20);
+        // Same real-time waveform inside the Principiante panel.
+        beginnerWaveformView.setBounds(margin, 482, innerW - margin * 2, 92);
     }
 
     void onTimerTick() override
@@ -1330,6 +1687,20 @@ public:
 
         vuMeter.setTarget(comp.gainReductionDb.load(), accent(), comp.isPowered());
         vuMeter.tick();
+
+        // Waveform (~30 Hz via this timer): effective threshold is the
+        // modern Threshold, or the optical equivalent of Peak Reduction
+        // (0 -> +10 dB, 100 -> -30 dB, as in the processor).
+        const float effectiveThresholdDb = comp.paramValue("engine") > 0.5f
+            ? comp.paramValue("threshold")
+            : 10.0f - 0.4f * comp.paramValue("peak");
+        for (auto* view : { &waveformView, &beginnerWaveformView })
+        {
+            view->setAccent(accent());
+            view->setRealistic(isRealisticStyle());
+            view->setThresholdDb(effectiveThresholdDb);
+            view->repaint();
+        }
         levelBars.setLevels(displayedInputDb, displayedOutputDb,
                             inputPeakDb, outputPeakDb, accent());
 
@@ -1482,6 +1853,10 @@ private:
                                juce::Colour(0xff999999));
         beginnerNote.setJustificationType(juce::Justification::centred);
         beginnerPanel.addAndMakeVisible(beginnerNote);
+
+        beginnerWaveformView.setSource(comp);
+        beginnerWaveformView.setAccent(accent());
+        beginnerPanel.addAndMakeVisible(beginnerWaveformView);
 
         setupBeginnerPresets();
         syncBeginnerKnobs();
@@ -1677,29 +2052,53 @@ private:
     void drawHardwarePanel(juce::Graphics& g)
     {
         auto bounds = panel.toFloat();
+        const bool realistic = isRealisticStyle();
 
-        // Panel body: white with subtle vertical shading and edge.
-        juce::ColourGradient body(juce::Colours::white, bounds.getCentreX(),
-                                  bounds.getY(),
-                                  juce::Colour(0xffeef4f4), bounds.getCentreX(),
-                                  bounds.getBottom(), false);
-        g.setGradientFill(body);
-        g.fillRoundedRectangle(bounds, 18.0f);
-        g.setColour(accent().withAlpha(0.55f));
-        g.drawRoundedRectangle(bounds.reduced(0.7f), 18.0f, 1.4f);
-        g.setColour(juce::Colour(0xffd7e2e3));
-        g.drawRoundedRectangle(bounds.reduced(5.0f), 14.0f, 1.0f);
+        if (realistic)
+        {
+            // Full hardware look: drop shadow, shaded body, bevel lines.
+            g.setColour(juce::Colour(0xff9db8bc).withAlpha(0.35f));
+            g.fillRoundedRectangle(bounds.translated(0.0f, 4.0f), 18.0f);
+            juce::ColourGradient body(juce::Colours::white, bounds.getCentreX(),
+                                      bounds.getY(),
+                                      juce::Colour(0xffe6efef), bounds.getCentreX(),
+                                      bounds.getBottom(), false);
+            g.setGradientFill(body);
+            g.fillRoundedRectangle(bounds, 18.0f);
+            // Top highlight + inner bevel for a machined-panel feel.
+            g.setColour(juce::Colours::white.withAlpha(0.8f));
+            g.drawLine(bounds.getX() + 24.0f, bounds.getY() + 2.0f,
+                       bounds.getRight() - 24.0f, bounds.getY() + 2.0f, 1.6f);
+            g.setColour(accent().withAlpha(0.55f));
+            g.drawRoundedRectangle(bounds.reduced(0.7f), 18.0f, 1.4f);
+            g.setColour(juce::Colour(0xffc9d8da));
+            g.drawRoundedRectangle(bounds.reduced(5.0f), 14.0f, 1.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.55f));
+            g.drawRoundedRectangle(bounds.reduced(6.5f), 13.0f, 1.0f);
 
-        // Corner screws.
-        drawScrew(g, bounds.getX() + 20.0f, bounds.getY() + 20.0f, 0.6f);
-        drawScrew(g, bounds.getRight() - 20.0f, bounds.getY() + 20.0f, 2.1f);
-        drawScrew(g, bounds.getX() + 20.0f, bounds.getBottom() - 20.0f, 1.2f);
-        drawScrew(g, bounds.getRight() - 20.0f, bounds.getBottom() - 20.0f, 2.8f);
+            // Corner + mid-edge screws.
+            drawScrew(g, bounds.getX() + 20.0f, bounds.getY() + 20.0f, 0.6f);
+            drawScrew(g, bounds.getRight() - 20.0f, bounds.getY() + 20.0f, 2.1f);
+            drawScrew(g, bounds.getX() + 20.0f, bounds.getBottom() - 20.0f, 1.2f);
+            drawScrew(g, bounds.getRight() - 20.0f, bounds.getBottom() - 20.0f, 2.8f);
+            drawScrew(g, bounds.getCentreX(), bounds.getY() + 20.0f, 1.7f);
+            drawScrew(g, bounds.getCentreX(), bounds.getBottom() - 20.0f, 0.3f);
+        }
+        else
+        {
+            // Minimalista: flat white panel, one thin accent outline,
+            // no shading, bevels or screws.
+            g.setColour(juce::Colours::white);
+            g.fillRoundedRectangle(bounds, 18.0f);
+            g.setColour(accent().withAlpha(0.45f));
+            g.drawRoundedRectangle(bounds.reduced(0.6f), 18.0f, 1.1f);
+        }
 
-        // Section dividers.
-        g.setColour(juce::Colour(0xffd7e2e3));
-        g.drawLine(380.0f, bounds.getY() + 44.0f, 380.0f, bounds.getBottom() - 24.0f, 1.2f);
-        g.drawLine(744.0f, bounds.getY() + 44.0f, 744.0f, bounds.getBottom() - 24.0f, 1.2f);
+        // Section dividers (thin accent-tinted lines in Minimalista).
+        g.setColour(realistic ? juce::Colour(0xffd7e2e3)
+                              : accent().withAlpha(0.22f));
+        g.drawLine(380.0f, bounds.getY() + 44.0f, 380.0f, 572.0f, 1.2f);
+        g.drawLine(744.0f, bounds.getY() + 44.0f, 744.0f, 572.0f, 1.2f);
         g.drawLine(396.0f, 456.0f, bounds.getRight() - 24.0f, 456.0f, 1.2f);
 
         // Section labels (engraved, letter-spaced).
@@ -1812,6 +2211,8 @@ private:
     HardwareKnobLookAndFeel knobLookAndFeel;
     VuMeter vuMeter;
     LevelBars levelBars;
+    WaveformView waveformView;        // Avanzado (child of the editor)
+    WaveformView beginnerWaveformView; // Principiante (child of beginnerPanel)
 
     HardwareKnob thresholdKnob, ratioKnob, attackKnob, releaseKnob;
     HardwareKnob kneeKnob, scKnob, linkKnob, lookaheadKnob;

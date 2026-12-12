@@ -118,6 +118,7 @@ private:
         layout.add(jzare::accentParameter());
         layout.add(jzare::powerParameter());
         layout.add(jzare::beginnerModeParameter());
+        layout.add(jzare::uiStyleParameter());
         return layout;
     }
 
@@ -135,13 +136,49 @@ public:
     std::function<void(int)> onBandSelected;
     int selectedBand = 0;
 
+    // Realista style: inset hardware screen look; Minimalista stays flat.
+    void setRealisticStyle(bool realistic)
+    {
+        if (realisticStyle != realistic)
+        {
+            realisticStyle = realistic;
+            repaint();
+        }
+    }
+
     void paint(juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat();
-        g.setColour(juce::Colours::white);
-        g.fillRoundedRectangle(bounds, 16.0f);
-        g.setColour(proc.accentColour());
-        g.drawRoundedRectangle(bounds.reduced(0.6f), 16.0f, 1.2f);
+        if (realisticStyle)
+        {
+            // Slightly recessed hardware screen: soft vertical gradient,
+            // dark inset shadow at the top/left, light bevel at the
+            // bottom/right. Grid, curve and points are drawn on top.
+            juce::ColourGradient screen(juce::Colour(0xfff1f2f3),
+                                        bounds.getTopLeft(),
+                                        juce::Colours::white,
+                                        bounds.getBottomLeft(), false);
+            g.setGradientFill(screen);
+            g.fillRoundedRectangle(bounds, 16.0f);
+            g.setColour(juce::Colour(0xffc9ccd0));
+            g.drawRoundedRectangle(bounds.reduced(0.6f), 16.0f, 1.2f);
+            g.setColour(juce::Colours::black.withAlpha(0.14f));
+            g.drawRoundedRectangle(bounds.reduced(3.0f), 13.0f, 1.6f);
+            g.setColour(juce::Colours::white.withAlpha(0.85f));
+            g.drawLine(bounds.getX() + 14.0f, bounds.getBottom() - 3.5f,
+                       bounds.getRight() - 14.0f, bounds.getBottom() - 3.5f,
+                       1.4f);
+            g.drawLine(bounds.getRight() - 3.5f, bounds.getY() + 14.0f,
+                       bounds.getRight() - 3.5f, bounds.getBottom() - 14.0f,
+                       1.4f);
+        }
+        else
+        {
+            g.setColour(juce::Colours::white);
+            g.fillRoundedRectangle(bounds, 16.0f);
+            g.setColour(proc.accentColour());
+            g.drawRoundedRectangle(bounds.reduced(0.6f), 16.0f, 1.2f);
+        }
 
         const auto plot = plotBounds();
         const auto gridColour = juce::Colour(0xffe4e4e4);
@@ -353,6 +390,7 @@ private:
 
     EqProcessor& proc;
     int draggingBand = -1;
+    bool realisticStyle = false;
 };
 
 //==============================================================================
@@ -361,7 +399,7 @@ class EqEditor : public jzare::EditorBase
 public:
     explicit EqEditor(EqProcessor& processor)
         : jzare::EditorBase(processor, "JZARE EQ",
-                            "Parametric equalizer  |  Jzare Pack 1.4.0"),
+                            "Parametric equalizer  |  Jzare Pack 1.5.0"),
           eqProc(processor),
           display(processor)
     {
@@ -479,6 +517,7 @@ public:
         selectBand(0);
         initSize(980, 640);
         applyUiMode();
+        applyUiStyle();
     }
 
     void onUiModeChanged(bool beginner) override
@@ -488,19 +527,37 @@ public:
         repaint();
     }
 
-    void paint(juce::Graphics& g) override
+    void onUiStyleChanged(bool realistic) override
     {
-        jzare::EditorBase::paint(g);
-        if (!isBeginnerMode())
-            drawPanel(g, controlsPanel);
+        display.setRealisticStyle(realistic);
+        beginnerPanel.repaint();
+        repaint();
     }
 
-    void resized() override
+    void paintContent(juce::Graphics& g) override
     {
-        jzare::EditorBase::resized();
+        if (!isBeginnerMode())
+        {
+            drawPanel(g, controlsPanel);
+            if (isRealisticStyle() && !display.getBounds().isEmpty())
+            {
+                // Bevel ring just outside the display screen; the display
+                // itself paints the inset shadow inside its own bounds.
+                const auto frame = display.getBounds().toFloat().expanded(3.0f);
+                g.setColour(juce::Colours::black.withAlpha(0.10f));
+                g.drawRoundedRectangle(frame, 18.0f, 1.6f);
+                g.setColour(juce::Colours::white.withAlpha(0.9f));
+                g.drawLine(frame.getX() + 16.0f, frame.getBottom() - 0.8f,
+                           frame.getRight() - 16.0f, frame.getBottom() - 0.8f,
+                           1.2f);
+            }
+        }
+    }
 
-        auto area = getLocalBounds().reduced(24, 0);
-        area = area.withTop(90).withBottom(getHeight() - 56);
+    void layoutContent(int width, int height) override
+    {
+        auto area = juce::Rectangle<int>(0, 0, width, height).reduced(24, 0);
+        area = area.withTop(90).withBottom(height - 56);
 
         display.setBounds(area.removeFromTop(298));
         area.removeFromTop(12);
@@ -535,7 +592,7 @@ public:
         outputKnob.setBounds(controls.removeFromLeft(130));
 
         // Beginner panel covers the whole content area.
-        beginnerPanel.setBounds(24, 86, getWidth() - 48, getHeight() - 52 - 86);
+        beginnerPanel.setBounds(24, 86, width - 48, height - 52 - 86);
         auto beginnerArea = beginnerPanel.getLocalBounds().reduced(28, 0);
         beginnerArea.removeFromTop(48); // panel title
         beginnerHintLabel.setBounds(beginnerArea.removeFromTop(28));

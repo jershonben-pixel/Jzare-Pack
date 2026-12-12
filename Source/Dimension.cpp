@@ -363,6 +363,7 @@ private:
         layout.add(jzare::powerParameter());
         layout.add(jzare::accentParameter());
         layout.add(jzare::beginnerModeParameter());
+        layout.add(jzare::uiStyleParameter());
         return layout;
     }
 
@@ -475,6 +476,12 @@ class DimensionMeters : public juce::Component
 public:
     DimensionMeters() = default;
 
+    void setRealisticStyle(bool realistic)
+    {
+        realisticStyle = realistic;
+        repaint();
+    }
+
     void setState(float correlationValue, float widthValue,
                   float peakLeft, float peakRight,
                   const std::array<juce::Point<float>, 512>& gonioPoints,
@@ -493,10 +500,28 @@ public:
     void paint(juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat();
-        g.setColour(juce::Colours::white);
-        g.fillRoundedRectangle(bounds, 12.0f);
-        g.setColour(accent);
-        g.drawRoundedRectangle(bounds.reduced(0.6f), 12.0f, 1.2f);
+        if (realisticStyle)
+        {
+            // Inset hardware meter bridge: brushed light-grey face,
+            // bevelled outer frame, accent line inside the bezel.
+            g.setGradientFill(juce::ColourGradient(
+                juce::Colour(0xfff5f7f8), bounds.getTopLeft(),
+                juce::Colour(0xffe2e7e9), bounds.getBottomLeft(), false));
+            g.fillRoundedRectangle(bounds, 12.0f);
+            g.setColour(juce::Colour(0xff9aa3a8));
+            g.drawRoundedRectangle(bounds.reduced(0.7f), 12.0f, 1.4f);
+            g.setColour(juce::Colours::white.withAlpha(0.9f));
+            g.drawRoundedRectangle(bounds.reduced(2.3f), 10.0f, 1.0f);
+            g.setColour(accent.withAlpha(0.8f));
+            g.drawRoundedRectangle(bounds.reduced(4.0f), 9.0f, 1.0f);
+        }
+        else
+        {
+            g.setColour(juce::Colours::white);
+            g.fillRoundedRectangle(bounds, 12.0f);
+            g.setColour(accent);
+            g.drawRoundedRectangle(bounds.reduced(0.6f), 12.0f, 1.2f);
+        }
 
         auto inner = getLocalBounds().reduced(16, 12);
 
@@ -520,10 +545,25 @@ public:
         const auto centre = plotF.getCentre();
         const float half = plotSize * 0.5f;
 
-        g.setColour(juce::Colours::white);
+        g.setColour(realisticStyle ? juce::Colour(0xffeef1f2)
+                                    : juce::Colours::white);
         g.fillRoundedRectangle(plotF, 10.0f);
-        g.setColour(juce::Colour(0xffd8d8d8));
-        g.drawRoundedRectangle(plotF.reduced(0.6f), 10.0f, 1.0f);
+        g.setColour(realisticStyle ? juce::Colour(0xff9aa3a8)
+                                    : juce::Colour(0xffd8d8d8));
+        g.drawRoundedRectangle(plotF.reduced(0.6f), 10.0f,
+                               realisticStyle ? 1.3f : 1.0f);
+        if (realisticStyle)
+        {
+            // Inset shadow along the top and left of the display glass.
+            g.setColour(juce::Colours::black.withAlpha(0.10f));
+            g.drawLine(plotF.getX() + 8.0f, plotF.getY() + 2.0f,
+                       plotF.getRight() - 8.0f, plotF.getY() + 2.0f, 1.4f);
+            g.drawLine(plotF.getX() + 2.0f, plotF.getY() + 8.0f,
+                       plotF.getX() + 2.0f, plotF.getBottom() - 8.0f, 1.4f);
+            g.setColour(juce::Colours::white.withAlpha(0.9f));
+            g.drawLine(plotF.getX() + 8.0f, plotF.getBottom() - 2.0f,
+                       plotF.getRight() - 8.0f, plotF.getBottom() - 2.0f, 1.0f);
+        }
         g.setColour(accent.withAlpha(0.45f));
         g.drawEllipse(plotF.reduced(8.0f), 1.0f);
 
@@ -586,10 +626,19 @@ public:
 private:
     void drawBarShell(juce::Graphics& g, juce::Rectangle<float> bar) const
     {
-        g.setColour(juce::Colours::white);
+        g.setColour(realisticStyle ? juce::Colour(0xffeef1f2)
+                                    : juce::Colours::white);
         g.fillRoundedRectangle(bar, 6.0f);
-        g.setColour(juce::Colour(0xffd8d8d8));
-        g.drawRoundedRectangle(bar.reduced(0.6f), 6.0f, 1.0f);
+        g.setColour(realisticStyle ? juce::Colour(0xff9aa3a8)
+                                    : juce::Colour(0xffd8d8d8));
+        g.drawRoundedRectangle(bar.reduced(0.6f), 6.0f,
+                               realisticStyle ? 1.2f : 1.0f);
+        if (realisticStyle)
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.9f));
+            g.drawLine(bar.getX() + 3.0f, bar.getY() + 1.6f,
+                       bar.getRight() - 3.0f, bar.getY() + 1.6f, 1.0f);
+        }
     }
 
     void drawCorrelationBar(juce::Graphics& g, juce::Rectangle<int> area) const
@@ -697,6 +746,7 @@ private:
     float levelR = 0.0f;
     std::array<juce::Point<float>, 512> points {};
     int pointCount = 0;
+    bool realisticStyle = false;
     juce::Colour accent { 0xff00a8b8 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DimensionMeters)
@@ -708,7 +758,7 @@ class DimensionEditor : public jzare::EditorBase
 public:
     explicit DimensionEditor(DimensionProcessor& processor)
         : jzare::EditorBase(processor, "JZARE DIMENSION",
-                            "Stereo width & depth imager  |  Jzare Pack 1.4.0"),
+                            "Stereo width & depth imager  |  Jzare Pack 1.5.0"),
           dimension(processor)
     {
         addAndMakeVisible(meters);
@@ -871,24 +921,55 @@ public:
 
         initSize(920, 620);
         applyUiMode();
+        applyUiStyle();
     }
 
-    void paint(juce::Graphics& g) override
+    void paintContent(juce::Graphics& g) override
     {
-        jzare::EditorBase::paint(g);
         drawPanel(g, controlsPanel);
         drawPanel(g, meterPanel);
+        if (isRealisticStyle())
+        {
+            // Subtle hardware frame: bevelled edge plus corner screws.
+            const auto frame = [&g](juce::Rectangle<int> rect)
+            {
+                const auto b = rect.toFloat();
+                g.setColour(juce::Colour(0xffaeb6ba));
+                g.drawRoundedRectangle(b.reduced(0.7f), 16.0f, 1.4f);
+                g.setColour(juce::Colours::white.withAlpha(0.85f));
+                g.drawRoundedRectangle(b.reduced(2.3f), 14.0f, 1.0f);
+                g.setColour(juce::Colour(0xff8b959a));
+                for (const auto corner : { b.getTopLeft(), b.getTopRight(),
+                                           b.getBottomLeft(), b.getBottomRight() })
+                {
+                    const float cx = corner.x + (corner.x < b.getCentreX() ? 11.0f : -11.0f);
+                    const float cy = corner.y + (corner.y < b.getCentreY() ? 11.0f : -11.0f);
+                    g.fillEllipse(cx - 3.0f, cy - 3.0f, 6.0f, 6.0f);
+                    g.setColour(juce::Colour(0xff5f686d));
+                    g.drawLine(cx - 2.0f, cy, cx + 2.0f, cy, 1.0f);
+                    g.setColour(juce::Colour(0xff8b959a));
+                }
+            };
+            frame(controlsPanel);
+            frame(meterPanel);
+        }
         g.setColour(accent().withAlpha(0.35f));
-        g.drawLine(48.0f, 350.0f, 520.0f, 350.0f, 1.0f);
+        g.drawLine(static_cast<float>(controlsPanel.getX() + 24), 350.0f,
+                   static_cast<float>(controlsPanel.getRight() - 24), 350.0f,
+                   1.0f);
     }
 
-    void resized() override
+    void layoutContent(int width, int height) override
     {
-        jzare::EditorBase::resized();
-
-        // Content area: y = 86 .. height - 52.
-        controlsPanel = { 24, 98, 520, 452 };
-        meterPanel = { 568, 98, 328, 452 };
+        // Content area: y = 86 .. height - 52. Panel rects derive from
+        // the content size, floored at the 920 x 620 design size so the
+        // scrolling content never shrinks the layout on a small laptop
+        // window; extra room goes to the meter panel.
+        const int panelHeight = juce::jmax(452, height - 168);
+        const int meterX = juce::jmax(568, width - 352);
+        controlsPanel = { 24, 98, meterX - 48, panelHeight };
+        meterPanel = { meterX, 98,
+                       juce::jmax(328, width - meterX - 24), panelHeight };
         meters.setBounds(meterPanel.reduced(14));
 
         imageTitle.setBounds(48, 112, 220, 18);
@@ -940,6 +1021,12 @@ public:
         beginnerPanel.setVisible(beginner);
         if (beginner)
             beginnerPanel.toFront(false);
+    }
+
+    void onUiStyleChanged(bool realistic) override
+    {
+        meters.setRealisticStyle(realistic);
+        repaint();
     }
 
     void onTimerTick() override
