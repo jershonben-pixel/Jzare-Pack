@@ -1,0 +1,32 @@
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+        default: v1.0.0
+      run_id:
+        description: Windows VST3 run ID
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pack artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ inputs.run_id }} --name Jzare-Pack-Windows-VST3 --dir artifact
+      - name: Zip pack
+        shell: pwsh
+        run: Compress-Archive -Path artifact/* -DestinationPath Jzare-Pack-Windows-VST3.zip -Force
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload ${{ inputs.tag }} Jzare-Pack-Windows-VST3.zip --clobber

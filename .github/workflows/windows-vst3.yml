@@ -1,0 +1,29 @@
+name: Windows VST3
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -S . -A x64
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Collect VST3 bundles
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/Jzare-Pack | Out-Null
+          Get-ChildItem -Path build -Recurse -Filter *.vst3 | ForEach-Object {
+            Copy-Item -Recurse -Force $_.FullName "dist/Jzare-Pack/$($_.Name)"
+          }
+          Get-ChildItem -Recurse dist
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jzare-Pack-Windows-VST3
+          path: dist/Jzare-Pack
