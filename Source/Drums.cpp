@@ -1339,7 +1339,7 @@ class DrumsEditor : public jzare::EditorBase
 public:
     explicit DrumsEditor(DrumsProcessor& p)
         : jzare::EditorBase(p, "JZARE DRUMS",
-                            "Synthesized drum kit  |  Jzare Pack 1.2.0"),
+                            "Synthesized drum kit  |  Jzare Pack 1.3.0"),
           drums(p)
     {
         // MIDI channel selector + activity light in the header.

@@ -590,6 +590,15 @@ public:
         colourLabel.setColour(juce::Label::textColourId, juce::Colour(0xff777777));
         addAndMakeVisible(colourLabel);
 
+        // Small footer credit at the bottom of every pack plug-in, next to
+        // the Jzare name.
+        footerLabel.setText("JZARE   usado para \"principito\" album de Jzare and Hennesey",
+                            juce::dontSendNotification);
+        footerLabel.setFont(juce::Font(11.0f));
+        footerLabel.setColour(juce::Label::textColourId, juce::Colour(0xff999999));
+        footerLabel.setJustificationType(juce::Justification::centredRight);
+        addAndMakeVisible(footerLabel);
+
         for (int i = 0; i < 8; ++i)
         {
             swatches[(size_t) i].colour = accentColours()[(size_t) i];
@@ -648,6 +657,9 @@ public:
         colourLabel.setBounds(24, getHeight() - 40, 52, 24);
         for (int i = 0; i < 8; ++i)
             swatches[(size_t) i].setBounds(80 + i * 34, getHeight() - 42, 28, 28);
+        // Right of the colour swatches, clear of them (they end at x=352).
+        footerLabel.setBounds(364, getHeight() - 40,
+                              juce::jmax(0, getWidth() - 388), 24);
         splash.setBounds(getLocalBounds());
     }
 
@@ -702,7 +714,7 @@ private:
 
     LookAndFeel lookAndFeel;
     PowerButton powerButton;
-    juce::Label titleLabel, subtitleLabel, trackLabel, colourLabel;
+    juce::Label titleLabel, subtitleLabel, trackLabel, colourLabel, footerLabel;
     std::array<SwatchButton, 8> swatches;
     juce::Image logoImage;
     LogoSplash splash;

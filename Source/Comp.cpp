@@ -309,7 +309,7 @@ class CompEditor : public jzare::EditorBase
 public:
     explicit CompEditor(CompProcessor& processor)
         : jzare::EditorBase(processor, "JZARE COMP",
-                            "Optical compressor  |  Jzare Pack 1.2.0"),
+                            "Optical compressor  |  Jzare Pack 1.3.0"),
           comp(processor)
     {
         addAndMakeVisible(meter);
