@@ -183,6 +183,7 @@ private:
                                           { "0 dB/oct", "+3 dB/oct", "+4.5 dB/oct" }, 0));
         layout.add(jzare::boolParameter("peakHold", "Peak Hold", true));
         layout.add(jzare::boolParameter("freeze", "Freeze", false));
+        layout.add(jzare::beginnerModeParameter());
         layout.add(jzare::powerParameter());
         layout.add(jzare::accentParameter());
         return layout;
@@ -627,7 +628,7 @@ class SpectrumEditor : public jzare::EditorBase
 public:
     explicit SpectrumEditor(SpectrumProcessor& processor)
         : jzare::EditorBase(processor, "JZARE SPECTRUM",
-                            "Spectrogram and analyzer  |  Jzare Pack 1.3.0"),
+                            "Spectrogram and analyzer  |  Jzare Pack 1.4.0"),
           spectrum(processor)
     {
         for (int order = 9; order <= 13; ++order)
@@ -643,7 +644,7 @@ public:
             tabs[(size_t) i].setClickingTogglesState(true);
             tabs[(size_t) i].setRadioGroupId(7101);
             tabs[(size_t) i].setToggleState(i == 0, juce::dontSendNotification);
-            tabs[(size_t) i].onClick = [this, i] { view.setMode(i); };
+            tabs[(size_t) i].onClick = [this, i] { setView(i); };
             addAndMakeVisible(tabs[(size_t) i]);
         }
         addAndMakeVisible(view);
@@ -664,22 +665,133 @@ public:
         freezeToggle.init(*this, spectrum.parameters, "freeze", "Freeze");
 
         resetButton.setButtonText("Reset");
-        resetButton.onClick = [this]
-        {
-            spectrum.requestReset();
-            holdPeakL = holdPeakR = holdTruePeak = -70.0f;
-            std::fill(peakHoldDb.begin(), peakHoldDb.end(), -120.0f);
-        };
+        resetButton.onClick = [this] { doReset(); };
         addAndMakeVisible(resetButton);
 
+        // ---- Beginner panel: the analyzer display and the level panel
+        // stay visible above it; this panel replaces the tab row and the
+        // advanced controls row with big plain-Spanish controls. ----
+        beginnerPanel.setTitle("Modo Principiante");
+        beginnerPanel.accent = accent();
+        addAndMakeVisible(beginnerPanel);
+
+        beginnerHint.setText(juce::String::fromUTF8(
+            "Elige una vista, ajusta a tu gusto o toca un bot\xc3\xb3n listo."),
+            juce::dontSendNotification);
+        beginnerHint.setFont(juce::Font(12.5f));
+        beginnerHint.setColour(juce::Label::textColourId, juce::Colour(0xff777777));
+        beginnerHint.setJustificationType(juce::Justification::centredRight);
+        beginnerPanel.addAndMakeVisible(beginnerHint);
+
+        const juce::String beginnerViewNames[4] = {
+            "Espectrograma", "Espectro", "Forma de onda",
+            juce::String::fromUTF8("Est\xc3\xa9reo")
+        };
+        for (int i = 0; i < 4; ++i)
+        {
+            auto& button = beginnerViewButtons[(size_t) i];
+            button.setButtonText(beginnerViewNames[i]);
+            button.setClickingTogglesState(true);
+            button.setRadioGroupId(7102);
+            button.setToggleState(i == 0, juce::dontSendNotification);
+            button.onClick = [this, i] { setView(i); };
+            beginnerPanel.addAndMakeVisible(button);
+        }
+
+        // Congelar = the real freeze parameter.
+        beginnerFreeze.init(beginnerPanel, spectrum.parameters, "freeze", "Congelar");
+        beginnerResetButton.setButtonText("Reiniciar medidas");
+        beginnerResetButton.onClick = [this] { doReset(); };
+        beginnerPanel.addAndMakeVisible(beginnerResetButton);
+
+        // Sensibilidad drives the real floorDb parameter, inverted so
+        // dragging right shows quieter sounds (floor down to -120 dB).
+        sensLabel.setText("Sensibilidad", juce::dontSendNotification);
+        sensLabel.setFont(juce::Font(14.0f, juce::Font::bold));
+        sensLabel.setColour(juce::Label::textColourId, juce::Colour(0xff2b2b2b));
+        beginnerPanel.addAndMakeVisible(sensLabel);
+        sensSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        sensSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        sensSlider.setRange(40.0, 120.0, 1.0);
+        sensSlider.setValue(-spectrum.paramValue("floorDb"),
+                            juce::dontSendNotification);
+        sensSlider.onValueChange = [this]
+        {
+            jzare::applyParameterValues(spectrum.parameters,
+                { { "floorDb", -(float) sensSlider.getValue() } });
+        };
+        beginnerPanel.addAndMakeVisible(sensSlider);
+
+        // Velocidad is the real speed parameter, attached directly.
+        speedLabel.setText("Velocidad", juce::dontSendNotification);
+        speedLabel.setFont(juce::Font(14.0f, juce::Font::bold));
+        speedLabel.setColour(juce::Label::textColourId, juce::Colour(0xff2b2b2b));
+        beginnerPanel.addAndMakeVisible(speedLabel);
+        speedSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        speedSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        beginnerPanel.addAndMakeVisible(speedSlider);
+        speedAttachment = std::make_unique<
+            juce::AudioProcessorValueTreeState::SliderAttachment>(
+                spectrum.parameters, "speed", speedSlider);
+
+        // One-click presets: view + FFT + frequency range + floor etc.,
+        // all through the real parameters so Advanced shows the same.
+        beginnerPresetButtons[0].setButtonText(
+            juce::String::fromUTF8("Ver la m\xc3\xbasica"));
+        beginnerPresetButtons[0].onClick = [this]
+        {
+            setView(0); // Espectrograma
+            jzare::applyParameterValues(spectrum.parameters,
+                { { "fftSize", 2.0f }, { "freqMin", 20.0f },
+                  { "freqMax", 20000.0f }, { "floorDb", -90.0f },
+                  { "speed", 1.0f }, { "smoothing", 50.0f },
+                  { "peakHold", 1.0f }, { "freeze", 0.0f } });
+        };
+        beginnerPresetButtons[1].setButtonText("Ver la voz");
+        beginnerPresetButtons[1].onClick = [this]
+        {
+            setView(1); // Espectro
+            jzare::applyParameterValues(spectrum.parameters,
+                { { "fftSize", 3.0f }, { "freqMin", 80.0f },
+                  { "freqMax", 8000.0f }, { "floorDb", -80.0f },
+                  { "smoothing", 70.0f }, { "peakHold", 1.0f },
+                  { "freeze", 0.0f } });
+        };
+        beginnerPresetButtons[2].setButtonText("Revisar graves");
+        beginnerPresetButtons[2].onClick = [this]
+        {
+            setView(1); // Espectro
+            jzare::applyParameterValues(spectrum.parameters,
+                { { "fftSize", 4.0f }, { "freqMin", 20.0f },
+                  { "freqMax", 1000.0f }, { "floorDb", -90.0f },
+                  { "smoothing", 60.0f }, { "peakHold", 1.0f },
+                  { "freeze", 0.0f } });
+        };
+        for (auto& button : beginnerPresetButtons)
+            beginnerPanel.addAndMakeVisible(button);
+
         initSize(1100, 780);
+        applyUiMode();
+    }
+
+    void onUiModeChanged(bool beginner) override
+    {
+        beginnerMode = beginner;
+        beginnerPanel.accent = accent();
+        beginnerPanel.setVisible(beginner);
+        for (auto& tab : tabs)
+            tab.setVisible(!beginner);
+        setAdvancedVisible(!beginner);
+        resized();
+        repaint();
     }
 
     void paint(juce::Graphics& g) override
     {
         jzare::EditorBase::paint(g);
         drawPanel(g, rightPanel);
-        drawPanel(g, controlsPanel);
+        if (!beginnerMode)
+            drawPanel(g, controlsPanel);
         paintRightPanel(g);
     }
 
@@ -688,8 +800,32 @@ public:
         jzare::EditorBase::resized();
         for (int i = 0; i < 4; ++i)
             tabs[(size_t) i].setBounds(24 + i * 190, 94, 180, 34);
-        view.setBounds(24, 138, 752, 424);
-        rightPanel = { 792, 138, 284, 424 };
+        if (beginnerMode)
+        {
+            // Display keeps its size and moves up into the tab row's
+            // space; the beginner panel takes the controls row, taller.
+            view.setBounds(24, 94, 752, 424);
+            rightPanel = { 792, 94, 284, 424 };
+            beginnerPanel.setBounds(24, 534, 1052, 176);
+            beginnerHint.setBounds(512, 8, 520, 28);
+            for (int i = 0; i < 4; ++i)
+                beginnerViewButtons[(size_t) i].setBounds(
+                    20 + i * 158, 46, 150, 42);
+            beginnerFreeze.setBounds({ 660, 46, 150, 42 });
+            beginnerResetButton.setBounds(826, 46, 206, 42);
+            sensLabel.setBounds(20, 102, 280, 18);
+            sensSlider.setBounds(20, 122, 280, 32);
+            speedLabel.setBounds(320, 102, 280, 18);
+            speedSlider.setBounds(320, 122, 280, 32);
+            for (int i = 0; i < 3; ++i)
+                beginnerPresetButtons[(size_t) i].setBounds(
+                    624 + i * 140, 102, 132, 52);
+        }
+        else
+        {
+            view.setBounds(24, 138, 752, 424);
+            rightPanel = { 792, 138, 284, 424 };
+        }
         controlsPanel = { 24, 578, 1052, 132 };
 
         fftCombo.setBounds({ 40, 592, 118, 52 });
@@ -715,6 +851,16 @@ public:
         view.setRange(spectrum.paramValue("freqMin"),
                       spectrum.paramValue("freqMax"),
                       spectrum.paramValue("floorDb"));
+        if (beginnerPanel.accent != accent())
+        {
+            beginnerPanel.accent = accent();
+            beginnerPanel.repaint();
+        }
+        // Keep Sensibilidad in step when floorDb changes elsewhere
+        // (Advanced knob, preset, automation) without fighting a drag.
+        if (!sensSlider.isMouseButtonDown())
+            sensSlider.setValue(-spectrum.paramValue("floorDb"),
+                                juce::dontSendNotification);
 
         if (powered && !frozen)
             runAnalysis();
@@ -727,6 +873,48 @@ public:
     }
 
 private:
+    // The view is not a parameter (tab selection only), so both the
+    // Advanced tabs and the Beginner view buttons go through here and
+    // stay in sync whichever mode set it.
+    void setView(int index)
+    {
+        currentView = index;
+        view.setMode(index);
+        for (int i = 0; i < 4; ++i)
+        {
+            tabs[(size_t) i].setToggleState(i == index,
+                                            juce::dontSendNotification);
+            beginnerViewButtons[(size_t) i].setToggleState(
+                i == index, juce::dontSendNotification);
+        }
+    }
+
+    void setAdvancedVisible(bool visible)
+    {
+        fftCombo.box.setVisible(visible);
+        fftCombo.label.setVisible(visible);
+        windowCombo.box.setVisible(visible);
+        windowCombo.label.setVisible(visible);
+        tiltCombo.box.setVisible(visible);
+        tiltCombo.label.setVisible(visible);
+        for (auto* knob : { &freqMinKnob, &freqMaxKnob, &floorKnob,
+                            &speedKnob, &smoothingKnob })
+        {
+            knob->slider.setVisible(visible);
+            knob->label.setVisible(visible);
+        }
+        peakHoldToggle.button.setVisible(visible);
+        freezeToggle.button.setVisible(visible);
+        resetButton.setVisible(visible);
+    }
+
+    void doReset()
+    {
+        spectrum.requestReset();
+        holdPeakL = holdPeakR = holdTruePeak = -70.0f;
+        std::fill(peakHoldDb.begin(), peakHoldDb.end(), -120.0f);
+    }
+
     void runAnalysis()
     {
         const int fftIndex = juce::jlimit(0, 4,
@@ -979,6 +1167,18 @@ private:
     jzare::Toggle peakHoldToggle, freezeToggle;
     juce::TextButton resetButton;
     juce::Rectangle<int> rightPanel, controlsPanel;
+
+    bool beginnerMode = false;
+    int currentView = 0;
+    jzare::BeginnerPanel beginnerPanel;
+    juce::Label beginnerHint, sensLabel, speedLabel;
+    std::array<juce::TextButton, 4> beginnerViewButtons;
+    std::array<juce::TextButton, 3> beginnerPresetButtons;
+    jzare::Toggle beginnerFreeze;
+    juce::TextButton beginnerResetButton;
+    juce::Slider sensSlider, speedSlider;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
+        speedAttachment;
 
     std::vector<std::unique_ptr<juce::dsp::FFT>> ffts;
     std::vector<float> fftData, monoSnapshot, spectrumDb, peakHoldDb;

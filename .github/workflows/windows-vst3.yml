@@ -17,8 +17,9 @@ jobs:
       - name: Collect VST3 bundles
         shell: pwsh
         run: |
-          # All five pack plug-ins: Jzare EQ, Jzare Comp, Jzare FX,
-          # Jzare Drums and Jzare Spectrum (.vst3 bundles).
+          # All seven pack plug-ins: Jzare EQ, Jzare Comp, Jzare FX,
+          # Jzare Drums, Jzare Spectrum, Jzare Dimension and
+          # Jzare Harmony (.vst3 bundles).
           New-Item -ItemType Directory -Force -Path dist/Jzare-Pack | Out-Null
           Get-ChildItem -Path build -Recurse -Filter *.vst3 | ForEach-Object {
             Copy-Item -Recurse -Force $_.FullName "dist/Jzare-Pack/$($_.Name)"

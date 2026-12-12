@@ -117,6 +117,7 @@ private:
         layout.add(jzare::floatParameter("output", "Output", -24.0f, 24.0f, 0.0f));
         layout.add(jzare::accentParameter());
         layout.add(jzare::powerParameter());
+        layout.add(jzare::beginnerModeParameter());
         return layout;
     }
 
@@ -360,7 +361,7 @@ class EqEditor : public jzare::EditorBase
 public:
     explicit EqEditor(EqProcessor& processor)
         : jzare::EditorBase(processor, "JZARE EQ",
-                            "Parametric equalizer  |  Jzare Pack 1.3.0"),
+                            "Parametric equalizer  |  Jzare Pack 1.4.0"),
           eqProc(processor),
           display(processor)
     {
@@ -388,14 +389,110 @@ public:
         bandOnToggle.init(*this, apvts, bandId(0, "on").toStdString().c_str(), "Band On");
         outputKnob.init(*this, apvts, "output", "Output", 1);
 
+        // Beginner mode: a few big plain-Spanish controls mapped to real
+        // parameters (Graves = low shelf band 1 gain, Medios = 1 kHz band
+        // gain, Agudos = high shelf band 8 gain, Volumen = output), plus
+        // one-click presets. Switching modes never touches the settings.
+        beginnerPanel.accent = accent();
+        beginnerPanel.setTitle(
+            juce::String::fromUTF8("Principiante: ecualiza f\xc3\xa1" "cil"));
+        addAndMakeVisible(beginnerPanel);
+
+        beginnerHintLabel.setText(
+            juce::String::fromUTF8(
+                "Mueve estos controles grandes. Todo se guarda igual que en Avanzado."),
+            juce::dontSendNotification);
+        beginnerHintLabel.setFont(juce::Font(14.0f));
+        beginnerHintLabel.setColour(juce::Label::textColourId,
+                                    juce::Colour(0xff777777));
+        beginnerPanel.addAndMakeVisible(beginnerHintLabel);
+
+        beginnerGravesKnob.init(beginnerPanel, apvts, "band0gain", "Graves", 1);
+        beginnerMediosKnob.init(beginnerPanel, apvts, "band3gain", "Medios", 1);
+        beginnerAgudosKnob.init(beginnerPanel, apvts, "band7gain", "Agudos", 1);
+        beginnerVolumenKnob.init(beginnerPanel, apvts, "output", "Volumen", 1);
+        for (auto* knob : { &beginnerGravesKnob, &beginnerMediosKnob,
+                            &beginnerAgudosKnob, &beginnerVolumenKnob })
+        {
+            knob->label.setFont(juce::Font(18.0f, juce::Font::bold));
+            knob->label.setColour(juce::Label::textColourId,
+                                  juce::Colour(0xff2b2b2b));
+            knob->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 90, 24);
+        }
+
+        const juce::String knobHints[4] = {
+            "El peso del bombo y el bajo",
+            "La voz y los instrumentos",
+            "El brillo y el detalle",
+            juce::String::fromUTF8("Qu\xc3\xa9 tan fuerte suena todo")
+        };
+        for (int i = 0; i < 4; ++i)
+        {
+            auto& hint = beginnerKnobHints[(size_t) i];
+            hint.setText(knobHints[i], juce::dontSendNotification);
+            hint.setFont(juce::Font(13.0f));
+            hint.setColour(juce::Label::textColourId, juce::Colour(0xff888888));
+            hint.setJustificationType(juce::Justification::centredTop);
+            beginnerPanel.addAndMakeVisible(hint);
+        }
+
+        beginnerPresetLabel.setText("Sonidos listos con un toque:",
+                                    juce::dontSendNotification);
+        beginnerPresetLabel.setFont(juce::Font(15.0f, juce::Font::bold));
+        beginnerPresetLabel.setColour(juce::Label::textColourId,
+                                      juce::Colour(0xff2b2b2b));
+        beginnerPanel.addAndMakeVisible(beginnerPresetLabel);
+
+        const char* presetNames[5] = { "Plano", "Brillo", "Calidez",
+                                       "Voz clara", "Graves fuertes" };
+        for (int i = 0; i < 5; ++i)
+        {
+            beginnerPresetButtons[(size_t) i].setButtonText(presetNames[i]);
+            beginnerPanel.addAndMakeVisible(beginnerPresetButtons[(size_t) i]);
+        }
+        beginnerPresetButtons[0].onClick = [this]
+        {
+            applyBeginnerPreset({ 0.0f, 0.0f, 0.0f, 0.0f,
+                                  0.0f, 0.0f, 0.0f, 0.0f }, 0.0f);
+        };
+        beginnerPresetButtons[1].onClick = [this]
+        {
+            applyBeginnerPreset({ -1.0f, 0.0f, 0.0f, -1.0f,
+                                  1.0f, 3.0f, 4.0f, 5.0f }, -1.0f);
+        };
+        beginnerPresetButtons[2].onClick = [this]
+        {
+            applyBeginnerPreset({ 4.0f, 3.0f, 2.0f, 0.0f,
+                                  -1.0f, -2.0f, -2.0f, -3.0f }, 0.0f);
+        };
+        beginnerPresetButtons[3].onClick = [this]
+        {
+            applyBeginnerPreset({ -3.0f, -2.0f, -1.0f, 2.0f,
+                                  4.0f, 3.0f, 1.0f, 0.0f }, 0.0f);
+        };
+        beginnerPresetButtons[4].onClick = [this]
+        {
+            applyBeginnerPreset({ 7.0f, 6.0f, 2.0f, 0.0f,
+                                  0.0f, 0.0f, 1.0f, 1.0f }, -2.0f);
+        };
+
         selectBand(0);
         initSize(980, 640);
+        applyUiMode();
+    }
+
+    void onUiModeChanged(bool beginner) override
+    {
+        beginnerPanel.setVisible(beginner);
+        setAdvancedVisible(!beginner);
+        repaint();
     }
 
     void paint(juce::Graphics& g) override
     {
         jzare::EditorBase::paint(g);
-        drawPanel(g, controlsPanel);
+        if (!isBeginnerMode())
+            drawPanel(g, controlsPanel);
     }
 
     void resized() override
@@ -436,11 +533,103 @@ public:
         controls.removeFromLeft(24);
 
         outputKnob.setBounds(controls.removeFromLeft(130));
+
+        // Beginner panel covers the whole content area.
+        beginnerPanel.setBounds(24, 86, getWidth() - 48, getHeight() - 52 - 86);
+        auto beginnerArea = beginnerPanel.getLocalBounds().reduced(28, 0);
+        beginnerArea.removeFromTop(48); // panel title
+        beginnerHintLabel.setBounds(beginnerArea.removeFromTop(28));
+        beginnerArea.removeFromTop(16);
+
+        auto knobsRow = beginnerArea.removeFromTop(252);
+        jzare::Knob* beginnerKnobs[4] = { &beginnerGravesKnob, &beginnerMediosKnob,
+                                          &beginnerAgudosKnob, &beginnerVolumenKnob };
+        const int columnWidth = knobsRow.getWidth() / 4;
+        for (int i = 0; i < 4; ++i)
+        {
+            auto column = knobsRow.removeFromLeft(columnWidth).reduced(10, 0);
+            beginnerKnobs[i]->setBounds(column.removeFromTop(212));
+            // Bigger label than the helper's default 16px row.
+            auto& knobLabel = beginnerKnobs[i]->label;
+            knobLabel.setBounds(knobLabel.getBounds().withHeight(24));
+            auto& knobSlider = beginnerKnobs[i]->slider;
+            knobSlider.setBounds(knobSlider.getBounds()
+                                     .withTrimmedTop(8));
+            column.removeFromTop(6);
+            beginnerKnobHints[(size_t) i].setBounds(column.removeFromTop(34));
+        }
+
+        beginnerArea.removeFromTop(18);
+        beginnerPresetLabel.setBounds(beginnerArea.removeFromTop(26));
+        beginnerArea.removeFromTop(8);
+        auto presetsRow = beginnerArea.removeFromTop(56);
+        const int presetWidth = (presetsRow.getWidth() - 4 * 12) / 5;
+        for (int i = 0; i < 5; ++i)
+        {
+            beginnerPresetButtons[(size_t) i].setBounds(
+                presetsRow.removeFromLeft(presetWidth));
+            presetsRow.removeFromLeft(12);
+        }
     }
 
-    void onTimerTick() override { display.repaint(); }
+    void onTimerTick() override
+    {
+        if (beginnerPanel.accent != accent())
+        {
+            beginnerPanel.accent = accent();
+            beginnerPanel.repaint();
+        }
+        if (display.isVisible())
+            display.repaint();
+    }
 
 private:
+    // One-click beginner preset: sets every band gain plus output, and
+    // puts freq/Q/type/on back to the plain defaults so the preset sounds
+    // as intended even after Advanced tweaks. Raw parameter values.
+    void applyBeginnerPreset(std::array<float, numBands> gains, float outputGain)
+    {
+        jzare::applyParameterValues(eqProc.parameters, {
+            { "band0freq", 60.0f },    { "band1freq", 150.0f },
+            { "band2freq", 400.0f },   { "band3freq", 1000.0f },
+            { "band4freq", 2500.0f },  { "band5freq", 6000.0f },
+            { "band6freq", 10000.0f }, { "band7freq", 16000.0f },
+            { "band0gain", gains[0] }, { "band1gain", gains[1] },
+            { "band2gain", gains[2] }, { "band3gain", gains[3] },
+            { "band4gain", gains[4] }, { "band5gain", gains[5] },
+            { "band6gain", gains[6] }, { "band7gain", gains[7] },
+            { "band0q", 0.7f }, { "band1q", 1.0f },
+            { "band2q", 1.0f }, { "band3q", 1.0f },
+            { "band4q", 1.0f }, { "band5q", 1.0f },
+            { "band6q", 1.0f }, { "band7q", 0.7f },
+            { "band0type", 1.0f }, { "band1type", 0.0f },
+            { "band2type", 0.0f }, { "band3type", 0.0f },
+            { "band4type", 0.0f }, { "band5type", 0.0f },
+            { "band6type", 0.0f }, { "band7type", 2.0f },
+            { "band0on", 1.0f }, { "band1on", 1.0f },
+            { "band2on", 1.0f }, { "band3on", 1.0f },
+            { "band4on", 1.0f }, { "band5on", 1.0f },
+            { "band6on", 1.0f }, { "band7on", 1.0f },
+            { "output", outputGain }
+        });
+    }
+
+    void setAdvancedVisible(bool visible)
+    {
+        display.setVisible(visible);
+        bandLabel.setVisible(visible);
+        for (auto& button : bandButtons)
+            button.setVisible(visible);
+        for (auto* knob : { &freqKnob, &gainKnob, &qKnob, &outputKnob })
+        {
+            knob->label.setVisible(visible);
+            knob->slider.setVisible(visible);
+        }
+        typeCombo.label.setVisible(visible);
+        typeCombo.box.setVisible(visible);
+        bandOnToggle.button.setVisible(visible);
+    }
+
     void selectBand(int band)
     {
         selectedBand = juce::jlimit(0, numBands - 1, band);
@@ -469,6 +658,14 @@ private:
     jzare::Toggle bandOnToggle;
     juce::Rectangle<int> controlsPanel;
     int selectedBand = 0;
+
+    // Beginner mode controls (children of beginnerPanel).
+    jzare::BeginnerPanel beginnerPanel;
+    juce::Label beginnerHintLabel, beginnerPresetLabel;
+    jzare::Knob beginnerGravesKnob, beginnerMediosKnob,
+                beginnerAgudosKnob, beginnerVolumenKnob;
+    std::array<juce::Label, 4> beginnerKnobHints;
+    std::array<juce::TextButton, 5> beginnerPresetButtons;
 };
 
 juce::AudioProcessorEditor* EqProcessor::createEditor()
