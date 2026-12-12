@@ -1,0 +1,482 @@
+#include "Common.h"
+
+#include <limits>
+#include <utility>
+
+// Jzare EQ: 8-band parametric equalizer with a draggable frequency
+// response display. Original Jzare identity, white minimalist UI with
+// one accent colour used for thin lines and outlines.
+
+namespace
+{
+constexpr int numBands = 8;
+
+juce::String bandId(int band, const char* suffix)
+{
+    return "band" + juce::String(band) + suffix;
+}
+
+juce::StringArray bandTypeNames()
+{
+    return { "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch" };
+}
+} // namespace
+
+class EqEditor;
+
+class EqProcessor : public jzare::ProcessorBase
+{
+public:
+    EqProcessor() : jzare::ProcessorBase(makeLayout()) {}
+
+    const juce::String getName() const override { return "Jzare EQ"; }
+    juce::AudioProcessorEditor* createEditor() override;
+
+    void prepare(double, int) override
+    {
+        for (auto& band : biquads)
+            for (auto& channel : band)
+                channel.reset();
+    }
+
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+    {
+        if (!isPowered())
+            return;
+
+        juce::ScopedNoDenormals noDenormals;
+
+        for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
+            buffer.clear(ch, 0, buffer.getNumSamples());
+
+        const double sr = currentSampleRate > 0.0 ? currentSampleRate : 44100.0;
+
+        // Recompute coefficients once per block from the parameters.
+        std::array<bool, numBands> enabled {};
+        for (int band = 0; band < numBands; ++band)
+        {
+            enabled[(size_t) band] = paramValue(bandId(band, "on").toStdString().c_str()) > 0.5f;
+            if (!enabled[(size_t) band])
+                continue;
+
+            const int type = juce::jlimit(0, 5, static_cast<int>(
+                paramValue(bandId(band, "type").toStdString().c_str())));
+            const double freq = paramValue(bandId(band, "freq").toStdString().c_str());
+            const double gain = paramValue(bandId(band, "gain").toStdString().c_str());
+            const double q = paramValue(bandId(band, "q").toStdString().c_str());
+            const auto coeffs = jzare::makeBiquad(type, freq, gain, q, sr);
+            for (auto& channel : biquads[(size_t) band])
+                channel.c = coeffs;
+        }
+
+        const float outputGain = juce::Decibels::decibelsToGain(paramValue("output"));
+        const int numChannels = buffer.getNumChannels();
+        const int numSamples = buffer.getNumSamples();
+
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            const int stateChannel = juce::jmin(ch, 1);
+            auto* data = buffer.getWritePointer(ch);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                double sample = data[i];
+                for (int band = 0; band < numBands; ++band)
+                    if (enabled[(size_t) band])
+                        sample = biquads[(size_t) band][(size_t) stateChannel].process(sample);
+                data[i] = static_cast<float>(sample) * outputGain;
+            }
+        }
+    }
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
+    {
+        static constexpr float defaultFreqs[numBands] =
+            { 60.0f, 150.0f, 400.0f, 1000.0f, 2500.0f, 6000.0f, 10000.0f, 16000.0f };
+
+        juce::AudioProcessorValueTreeState::ParameterLayout layout;
+        for (int band = 0; band < numBands; ++band)
+        {
+            const auto prefix = "Band " + juce::String(band + 1) + " ";
+            const int defaultType = band == 0 ? 1 : (band == numBands - 1 ? 2 : 0);
+            layout.add(jzare::floatParameter(bandId(band, "freq").toStdString().c_str(),
+                                             (prefix + "Freq").toStdString().c_str(),
+                                             20.0f, 20000.0f, defaultFreqs[band], 1000.0f));
+            layout.add(jzare::floatParameter(bandId(band, "gain").toStdString().c_str(),
+                                             (prefix + "Gain").toStdString().c_str(),
+                                             -24.0f, 24.0f, 0.0f));
+            layout.add(jzare::floatParameter(bandId(band, "q").toStdString().c_str(),
+                                             (prefix + "Q").toStdString().c_str(),
+                                             0.1f, 18.0f, 1.0f, 1.0f));
+            layout.add(jzare::choiceParameter(bandId(band, "type").toStdString().c_str(),
+                                               (prefix + "Type").toStdString().c_str(),
+                                               bandTypeNames(), defaultType));
+            layout.add(jzare::boolParameter(bandId(band, "on").toStdString().c_str(),
+                                            (prefix + "On").toStdString().c_str(), true));
+        }
+        layout.add(jzare::floatParameter("output", "Output", -24.0f, 24.0f, 0.0f));
+        layout.add(jzare::accentParameter());
+        layout.add(jzare::powerParameter());
+        return layout;
+    }
+
+    std::array<std::array<jzare::Biquad, 2>, numBands> biquads;
+};
+
+//==============================================================================
+// Frequency response display: grid, total response curve and draggable
+// band points.
+class EqDisplay : public juce::Component
+{
+public:
+    explicit EqDisplay(EqProcessor& processor) : proc(processor) {}
+
+    std::function<void(int)> onBandSelected;
+    int selectedBand = 0;
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto bounds = getLocalBounds().toFloat();
+        g.setColour(juce::Colours::white);
+        g.fillRoundedRectangle(bounds, 16.0f);
+        g.setColour(proc.accentColour());
+        g.drawRoundedRectangle(bounds.reduced(0.6f), 16.0f, 1.2f);
+
+        const auto plot = plotBounds();
+        const auto gridColour = juce::Colour(0xffe4e4e4);
+        const auto labelColour = juce::Colour(0xff999999);
+        g.setFont(juce::Font(10.5f));
+
+        // Gain grid lines and labels.
+        for (float db : { -18.0f, -12.0f, -6.0f, 0.0f, 6.0f, 12.0f, 18.0f })
+        {
+            const float y = gainToY(db);
+            g.setColour(db == 0.0f ? juce::Colour(0xffcccccc) : gridColour);
+            g.drawHorizontalLine(static_cast<int>(y), plot.getX(), plot.getRight());
+            g.setColour(labelColour);
+            g.drawText((db > 0.0f ? "+" : "") + juce::String(static_cast<int>(db)),
+                       juce::Rectangle<float>(4.0f, y - 7.0f, plot.getX() - 8.0f, 14.0f),
+                       juce::Justification::centredRight);
+        }
+
+        // Frequency grid lines and labels.
+        const std::pair<float, const char*> freqLines[] = {
+            { 50.0f, "50" }, { 100.0f, "100" }, { 200.0f, "200" }, { 500.0f, "500" },
+            { 1000.0f, "1k" }, { 2000.0f, "2k" }, { 5000.0f, "5k" }, { 10000.0f, "10k" }
+        };
+        for (const auto& [freq, text] : freqLines)
+        {
+            const float x = freqToX(freq);
+            g.setColour(gridColour);
+            g.drawVerticalLine(static_cast<int>(x), plot.getY(), plot.getBottom());
+            g.setColour(labelColour);
+            g.drawText(text,
+                       juce::Rectangle<float>(x - 20.0f, plot.getBottom() + 3.0f, 40.0f, 14.0f),
+                       juce::Justification::centred);
+        }
+
+        // Total response curve: sum of the enabled bands' magnitudes.
+        const double sr = proc.currentSampleRate > 0.0 ? proc.currentSampleRate : 44100.0;
+        std::array<jzare::BiquadCoeffs, numBands> coeffs;
+        std::array<bool, numBands> enabled {};
+        for (int band = 0; band < numBands; ++band)
+        {
+            enabled[(size_t) band] = proc.paramValue(bandId(band, "on").toStdString().c_str()) > 0.5f;
+            if (!enabled[(size_t) band])
+                continue;
+            const int type = juce::jlimit(0, 5, static_cast<int>(
+                proc.paramValue(bandId(band, "type").toStdString().c_str())));
+            coeffs[(size_t) band] = jzare::makeBiquad(
+                type,
+                proc.paramValue(bandId(band, "freq").toStdString().c_str()),
+                proc.paramValue(bandId(band, "gain").toStdString().c_str()),
+                proc.paramValue(bandId(band, "q").toStdString().c_str()),
+                sr);
+        }
+
+        constexpr int numPoints = 160;
+        juce::Path curve;
+        for (int i = 0; i < numPoints; ++i)
+        {
+            const double t = static_cast<double>(i) / (numPoints - 1);
+            const double freq = 20.0 * std::pow(1000.0, t); // 20 Hz .. 20 kHz, log spaced
+            double totalDb = 0.0;
+            for (int band = 0; band < numBands; ++band)
+                if (enabled[(size_t) band])
+                    totalDb += jzare::biquadMagnitudeDb(coeffs[(size_t) band], freq, sr);
+
+            const float x = freqToX(static_cast<float>(freq));
+            const float y = gainToY(static_cast<float>(juce::jlimit(-24.0, 24.0, totalDb)));
+            if (i == 0)
+                curve.startNewSubPath(x, y);
+            else
+                curve.lineTo(x, y);
+        }
+        g.setColour(proc.accentColour());
+        g.strokePath(curve, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved,
+                                                 juce::PathStrokeType::rounded));
+
+        // Band points.
+        g.setFont(juce::Font(11.0f, juce::Font::bold));
+        for (int band = 0; band < numBands; ++band)
+        {
+            const auto centre = bandPoint(band);
+            const auto circle = juce::Rectangle<float>(centre.x - 11.0f, centre.y - 11.0f,
+                                                       22.0f, 22.0f);
+            const bool isSelected = band == selectedBand;
+            const bool isEnabled = enabled[(size_t) band];
+            const auto accent = proc.accentColour();
+
+            g.setColour(isSelected ? accent : juce::Colours::white);
+            g.fillEllipse(circle);
+            g.setColour(isEnabled ? accent : juce::Colour(0xffcccccc));
+            g.drawEllipse(circle, isSelected ? 1.6f : 1.3f);
+            g.setColour(isSelected ? juce::Colours::white
+                                   : (isEnabled ? juce::Colour(0xff2b2b2b)
+                                                : juce::Colour(0xffaaaaaa)));
+            g.drawText(juce::String(band + 1), circle, juce::Justification::centred);
+        }
+    }
+
+    void mouseDown(const juce::MouseEvent& event) override
+    {
+        int nearest = 0;
+        float nearestDistance = std::numeric_limits<float>::max();
+        int nearestByX = 0;
+        float nearestXDistance = std::numeric_limits<float>::max();
+
+        for (int band = 0; band < numBands; ++band)
+        {
+            const auto centre = bandPoint(band);
+            const float distance = centre.getDistanceFrom(event.position);
+            if (distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearest = band;
+            }
+            const float xDistance = std::abs(centre.x - event.position.x);
+            if (xDistance < nearestXDistance)
+            {
+                nearestXDistance = xDistance;
+                nearestByX = band;
+            }
+        }
+
+        draggingBand = nearestDistance <= 24.0f ? nearest : nearestByX;
+        if (onBandSelected)
+            onBandSelected(draggingBand);
+
+        beginGesture(draggingBand);
+    }
+
+    void mouseDrag(const juce::MouseEvent& event) override
+    {
+        if (draggingBand >= 0)
+            applyDrag(event.position);
+    }
+
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        if (draggingBand >= 0)
+            endGesture(draggingBand);
+        draggingBand = -1;
+    }
+
+private:
+    juce::Rectangle<float> plotBounds() const
+    {
+        return getLocalBounds().toFloat().reduced(14.0f, 12.0f)
+            .withTrimmedLeft(26.0f).withTrimmedBottom(18.0f);
+    }
+
+    float freqToX(float freq) const
+    {
+        const auto plot = plotBounds();
+        const float t = std::log(freq / 20.0f) / std::log(1000.0f);
+        return plot.getX() + juce::jlimit(0.0f, 1.0f, t) * plot.getWidth();
+    }
+
+    float xToFreq(float x) const
+    {
+        const auto plot = plotBounds();
+        const float t = juce::jlimit(0.0f, 1.0f, (x - plot.getX()) / plot.getWidth());
+        return 20.0f * std::pow(1000.0f, t);
+    }
+
+    float gainToY(float gainDb) const
+    {
+        const auto plot = plotBounds();
+        const float t = (juce::jlimit(-24.0f, 24.0f, gainDb) + 24.0f) / 48.0f;
+        return plot.getBottom() - t * plot.getHeight();
+    }
+
+    float yToGain(float y) const
+    {
+        const auto plot = plotBounds();
+        const float t = juce::jlimit(0.0f, 1.0f, (plot.getBottom() - y) / plot.getHeight());
+        return t * 48.0f - 24.0f;
+    }
+
+    juce::Point<float> bandPoint(int band) const
+    {
+        return { freqToX(proc.paramValue(bandId(band, "freq").toStdString().c_str())),
+                 gainToY(proc.paramValue(bandId(band, "gain").toStdString().c_str())) };
+    }
+
+    void setParameterValue(const juce::String& id, float value)
+    {
+        if (auto* param = proc.parameters.getParameter(id))
+            param->setValueNotifyingHost(param->convertTo0to1(value));
+    }
+
+    void beginGesture(int band)
+    {
+        for (const char* suffix : { "freq", "gain" })
+            if (auto* param = proc.parameters.getParameter(bandId(band, suffix)))
+                param->beginChangeGesture();
+    }
+
+    void endGesture(int band)
+    {
+        for (const char* suffix : { "freq", "gain" })
+            if (auto* param = proc.parameters.getParameter(bandId(band, suffix)))
+                param->endChangeGesture();
+    }
+
+    void applyDrag(juce::Point<float> position)
+    {
+        setParameterValue(bandId(draggingBand, "freq"), xToFreq(position.x));
+        setParameterValue(bandId(draggingBand, "gain"), yToGain(position.y));
+        repaint();
+    }
+
+    EqProcessor& proc;
+    int draggingBand = -1;
+};
+
+//==============================================================================
+class EqEditor : public jzare::EditorBase
+{
+public:
+    explicit EqEditor(EqProcessor& processor)
+        : jzare::EditorBase(processor, "JZARE EQ",
+                            "Parametric equalizer  |  Jzare Pack 1.0.0"),
+          eqProc(processor),
+          display(processor)
+    {
+        display.onBandSelected = [this](int band) { selectBand(band); };
+        addAndMakeVisible(display);
+
+        jzare::styleSectionLabel(bandLabel, "BAND");
+        addAndMakeVisible(bandLabel);
+
+        for (int band = 0; band < numBands; ++band)
+        {
+            auto& button = bandButtons[(size_t) band];
+            button.setButtonText(juce::String(band + 1));
+            button.setClickingTogglesState(true);
+            button.setRadioGroupId(1001);
+            button.onClick = [this, band] { selectBand(band); };
+            addAndMakeVisible(button);
+        }
+
+        auto& apvts = eqProc.parameters;
+        freqKnob.init(*this, apvts, bandId(0, "freq").toStdString().c_str(), "Freq", 0);
+        gainKnob.init(*this, apvts, bandId(0, "gain").toStdString().c_str(), "Gain", 1);
+        qKnob.init(*this, apvts, bandId(0, "q").toStdString().c_str(), "Q", 2);
+        typeCombo.init(*this, apvts, bandId(0, "type").toStdString().c_str(), "Type", bandTypeNames());
+        bandOnToggle.init(*this, apvts, bandId(0, "on").toStdString().c_str(), "Band On");
+        outputKnob.init(*this, apvts, "output", "Output", 1);
+
+        selectBand(0);
+        initSize(980, 640);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        jzare::EditorBase::paint(g);
+        drawPanel(g, controlsPanel);
+    }
+
+    void resized() override
+    {
+        jzare::EditorBase::resized();
+
+        auto area = getLocalBounds().reduced(24, 0);
+        area = area.withTop(90).withBottom(getHeight() - 56);
+
+        display.setBounds(area.removeFromTop(298));
+        area.removeFromTop(12);
+
+        controlsPanel = area;
+        auto controls = area.reduced(20, 12);
+
+        // Band selector row.
+        auto selectorRow = controls.removeFromTop(32);
+        bandLabel.setBounds(selectorRow.removeFromLeft(56));
+        for (int band = 0; band < numBands; ++band)
+        {
+            bandButtons[(size_t) band].setBounds(selectorRow.removeFromLeft(46));
+            selectorRow.removeFromLeft(6);
+        }
+
+        controls.removeFromTop(10);
+
+        // Knobs / type / on / output row.
+        freqKnob.setBounds(controls.removeFromLeft(130));
+        controls.removeFromLeft(16);
+        gainKnob.setBounds(controls.removeFromLeft(130));
+        controls.removeFromLeft(16);
+        qKnob.setBounds(controls.removeFromLeft(130));
+        controls.removeFromLeft(24);
+
+        auto typeArea = controls.removeFromLeft(190);
+        typeCombo.setBounds(typeArea.removeFromTop(56));
+        bandOnToggle.setBounds(typeArea.removeFromTop(32));
+        controls.removeFromLeft(24);
+
+        outputKnob.setBounds(controls.removeFromLeft(130));
+    }
+
+    void onTimerTick() override { display.repaint(); }
+
+private:
+    void selectBand(int band)
+    {
+        selectedBand = juce::jlimit(0, numBands - 1, band);
+        display.selectedBand = selectedBand;
+
+        for (int i = 0; i < numBands; ++i)
+            bandButtons[(size_t) i].setToggleState(i == selectedBand,
+                                                   juce::dontSendNotification);
+
+        auto& apvts = eqProc.parameters;
+        freqKnob.attach(apvts, bandId(selectedBand, "freq").toStdString().c_str());
+        gainKnob.attach(apvts, bandId(selectedBand, "gain").toStdString().c_str());
+        qKnob.attach(apvts, bandId(selectedBand, "q").toStdString().c_str());
+        typeCombo.attach(apvts, bandId(selectedBand, "type").toStdString().c_str());
+        bandOnToggle.attach(apvts, bandId(selectedBand, "on").toStdString().c_str());
+
+        display.repaint();
+    }
+
+    EqProcessor& eqProc;
+    EqDisplay display;
+    juce::Label bandLabel;
+    std::array<juce::TextButton, numBands> bandButtons;
+    jzare::Knob freqKnob, gainKnob, qKnob, outputKnob;
+    jzare::Combo typeCombo;
+    jzare::Toggle bandOnToggle;
+    juce::Rectangle<int> controlsPanel;
+    int selectedBand = 0;
+};
+
+juce::AudioProcessorEditor* EqProcessor::createEditor()
+{
+    return new EqEditor(*this);
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new EqProcessor();
+}
