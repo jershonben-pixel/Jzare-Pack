@@ -212,6 +212,7 @@ private:
 class GainReductionMeter : public juce::Component
 {
 public:
+    GainReductionMeter() = default;
     void setState(float gainReductionDbValue, juce::Colour accentColour)
     {
         currentGainReductionDb = juce::jlimit(-20.0f, 0.0f,
