@@ -444,7 +444,7 @@ class FxEditor : public jzare::EditorBase
 public:
     explicit FxEditor(FxProcessor& processor)
         : jzare::EditorBase(processor, "JZARE FX",
-                            "Effects presets and manual chain  |  Jzare Pack 1.0.0")
+                            "Effects presets and manual chain  |  Jzare Pack 1.2.0")
     {
         jzare::styleSectionLabel(presetSectionLabel, "PRESET LIBRARY");
         addAndMakeVisible(presetSectionLabel);

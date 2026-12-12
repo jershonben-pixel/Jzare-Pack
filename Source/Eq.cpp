@@ -360,7 +360,7 @@ class EqEditor : public jzare::EditorBase
 public:
     explicit EqEditor(EqProcessor& processor)
         : jzare::EditorBase(processor, "JZARE EQ",
-                            "Parametric equalizer  |  Jzare Pack 1.0.0"),
+                            "Parametric equalizer  |  Jzare Pack 1.2.0"),
           eqProc(processor),
           display(processor)
     {
