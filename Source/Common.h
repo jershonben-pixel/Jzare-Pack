@@ -77,6 +77,29 @@ inline std::unique_ptr<juce::AudioParameterBool> powerParameter()
     return boolParameter("power", "Power", true);
 }
 
+// Beginner / Advanced interface mode, shared by every pack plug-in.
+// Principiante shows a few big plain-language controls plus one-click
+// presets; Avanzado shows the full interface. Saved in state; switching
+// never changes the sound settings. Default Avanzado so existing
+// projects open with the full interface they were saved with.
+inline std::unique_ptr<juce::AudioParameterChoice> beginnerModeParameter()
+{
+    return choiceParameter("uiMode", "Modo",
+                           { "Principiante", "Avanzado" }, 1);
+}
+
+// Apply a beginner preset: sets real parameters (raw values) through the
+// host so every knob/toggle in Advanced mode updates too.
+inline void applyParameterValues(
+    juce::AudioProcessorValueTreeState& apvts,
+    std::initializer_list<std::pair<const char*, float>> values)
+{
+    for (auto& [id, raw] : values)
+        if (auto* param = dynamic_cast<juce::RangedAudioParameter*>(
+                apvts.getParameter(id)))
+            param->setValueNotifyingHost(param->convertTo0to1(raw));
+}
+
 //==============================================================================
 // Biquad helpers (RBJ cookbook). Types: 0 Bell, 1 Low Shelf, 2 High Shelf,
 // 3 Low Cut (high-pass), 4 High Cut (low-pass), 5 Notch.
@@ -545,6 +568,37 @@ public:
 };
 
 //==============================================================================
+// Beginner-mode panel: white rounded panel with accent outline covering the
+// content area. Each editor fills it with a few big plain-language controls
+// (mapped to real parameters) and one-click preset buttons, and shows it
+// only in Principiante mode via EditorBase::onUiModeChanged.
+class BeginnerPanel : public juce::Component
+{
+public:
+    BeginnerPanel() = default;
+    juce::Colour accent { 0xff00a8b8 };
+    void setTitle(const juce::String& text) { title = text; repaint(); }
+    void paint(juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced(1.0f);
+        g.setColour(juce::Colours::white);
+        g.fillRoundedRectangle(b, 16.0f);
+        g.setColour(accent);
+        g.drawRoundedRectangle(b, 16.0f, 1.4f);
+        if (title.isNotEmpty())
+        {
+            g.setColour(juce::Colour(0xff2b2b2b));
+            g.setFont(juce::Font(17.0f, juce::Font::bold));
+            g.drawText(title, getLocalBounds().removeFromTop(40).reduced(20, 0),
+                       juce::Justification::centredLeft);
+        }
+    }
+private:
+    juce::String title;
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BeginnerPanel)
+};
+
+//==============================================================================
 // Editor base: header (logo, title, power button, track pill), footer colour swatches,
 // logo splash. Derived editors call EditorBase::paint/resized first and
 // initSize() at the end of their constructor. Content area is between
@@ -585,6 +639,17 @@ public:
         };
         addAndMakeVisible(powerButton);
 
+        // Principiante / Avanzado toggle, clearly visible in the header.
+        modeButton.setButtonText(isBeginnerMode() ? "Modo: Principiante"
+                                                  : "Modo: Avanzado");
+        modeButton.onClick = [this]
+        {
+            if (auto* param = proc.parameters.getParameter("uiMode"))
+                param->setValueNotifyingHost(isBeginnerMode() ? 1.0f : 0.0f);
+        };
+        addAndMakeVisible(modeButton);
+        lastBeginnerMode = isBeginnerMode();
+
         colourLabel.setText("Colour", juce::dontSendNotification);
         colourLabel.setFont(juce::Font(12.5f));
         colourLabel.setColour(juce::Label::textColourId, juce::Colour(0xff777777));
@@ -622,6 +687,16 @@ public:
     void initSize(int w, int h) { setSize(w, h); }
     juce::Colour accent() const { return proc.accentColour(); }
 
+    bool isBeginnerMode() const
+    {
+        return proc.parameters.getParameter("uiMode") != nullptr
+            && proc.paramValue("uiMode") < 0.5f;
+    }
+    // Derived editors override this to show/hide their BeginnerPanel.
+    virtual void onUiModeChanged(bool) {}
+    // Call at the end of the derived constructor so the saved mode applies.
+    void applyUiMode() { onUiModeChanged(isBeginnerMode()); }
+
     void drawPanel(juce::Graphics& g, juce::Rectangle<int> area) const
     {
         auto b = area.toFloat();
@@ -650,10 +725,11 @@ public:
 
     void resized() override
     {
-        titleLabel.setBounds(104, 8, 420, 40);
-        subtitleLabel.setBounds(106, 48, 460, 20);
-        trackLabel.setBounds(getWidth() - 270, 24, 220, 24);
-        powerButton.setBounds(getWidth() - 326, 19, 34, 34);
+        titleLabel.setBounds(104, 8, 340, 40);
+        subtitleLabel.setBounds(106, 48, 340, 20);
+        trackLabel.setBounds(getWidth() - 230, 24, 180, 24);
+        powerButton.setBounds(getWidth() - 286, 19, 34, 34);
+        modeButton.setBounds(getWidth() - 470, 22, 170, 30);
         colourLabel.setBounds(24, getHeight() - 40, 52, 24);
         for (int i = 0; i < 8; ++i)
             swatches[(size_t) i].setBounds(80 + i * 34, getHeight() - 42, 28, 28);
@@ -680,6 +756,14 @@ private:
                 splash.setVisible(false);
         }
         updateTrackLabel();
+        if (isBeginnerMode() != lastBeginnerMode)
+        {
+            lastBeginnerMode = isBeginnerMode();
+            modeButton.setButtonText(lastBeginnerMode ? "Modo: Principiante"
+                                                      : "Modo: Avanzado");
+            onUiModeChanged(lastBeginnerMode);
+            repaint();
+        }
         if (powerButton.on != proc.isPowered() || powerButton.accent != accent())
         {
             powerButton.on = proc.isPowered();
@@ -714,6 +798,8 @@ private:
 
     LookAndFeel lookAndFeel;
     PowerButton powerButton;
+    juce::TextButton modeButton;
+    bool lastBeginnerMode = false;
     juce::Label titleLabel, subtitleLabel, trackLabel, colourLabel, footerLabel;
     std::array<SwatchButton, 8> swatches;
     juce::Image logoImage;
