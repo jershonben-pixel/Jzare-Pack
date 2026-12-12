@@ -1379,7 +1379,7 @@ private:
     {
         beginnerPanel.accent = accent();
         beginnerPanel.setTitle(
-            juce::String::fromUTF8("Principiante: controles f\xc3\xa1ciles"));
+            juce::String::fromUTF8("Principiante: controles f\xc3\xa1" "ciles"));
         addAndMakeVisible(beginnerPanel);
         beginnerPanel.setVisible(false); // applyUiMode() decides
 
@@ -1494,7 +1494,7 @@ private:
         const juce::String hints[5] = {
             "toque ligero y natural",
             "voz clara y presente",
-            juce::String::fromUTF8("golpe y energ\xc3\xada"),
+            juce::String::fromUTF8("golpe y energ\xc3\xad" "a"),
             "techo firme, sin picos",
             "mezcla con el original"
         };
